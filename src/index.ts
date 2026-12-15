@@ -1,0 +1,690 @@
+// The public side of minellion stats: takes seats from the extension and hands them to a Room,
+// serves the site and its API, lets home pull what the rooms saw and push what it computed, and
+// polls the game's leaderboard, rooms and daily count. Home is never called from here, it only calls in.
+
+import { Room, type Seat } from "./room";
+export { Room };
+
+export interface Env {
+	DB: D1Database;
+	ROOM: DurableObjectNamespace<Room>;
+	ASSETS: Fetcher;
+	GAME: string;
+	// home's key for /api/sync, also salts the hashed addresses
+	SYNC_KEY: string;
+}
+
+const DAY = 86_400_000;
+const SHOW = ["rating", "stats", "games", "opponents", "typing"] as const;
+const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+
+const json = (v: unknown, status = 200, headers: Record<string, string> = {}) =>
+	new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", "cache-control": "no-store", ...headers } });
+const bad = (msg: string, status = 400) => json({ error: msg }, status);
+
+async function sha(s: string): Promise<string> {
+	const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+	return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+function token(): string {
+	const b = crypto.getRandomValues(new Uint8Array(32));
+	return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function cookie(req: Request, name: string): string | undefined {
+	for (const part of (req.headers.get("cookie") ?? "").split(";")) {
+		const [k, ...v] = part.trim().split("=");
+		if (k === name) return v.join("=");
+	}
+}
+async function body(req: Request): Promise<Record<string, unknown> | undefined> {
+	try {
+		const v = await req.json();
+		return v && typeof v === "object" ? (v as Record<string, unknown>) : undefined;
+	} catch {
+		return undefined;
+	}
+}
+const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// A public reply kept at the edge for a while, so a busy page does not read the database each time.
+async function cached(req: Request, ctx: ExecutionContext, seconds: number, make: () => Promise<Response>): Promise<Response> {
+	const key = new Request(req.url, { method: "GET" });
+	const hit = await caches.default.match(key);
+	if (hit) return hit;
+	const res = await make();
+	if (res.status !== 200) return res;
+	const out = new Response(res.body, res);
+	out.headers.set("cache-control", `public, max-age=${seconds}`);
+	ctx.waitUntil(caches.default.put(key, out.clone()));
+	return out;
+}
+
+// Off: the pages and their API say so. Seats, polling and home's sync go on, so nothing is missed.
+let off = { v: false, t: 0 };
+async function isOff(env: Env): Promise<boolean> {
+	if (Date.now() - off.t > 30_000) off = { v: (await env.DB.prepare("SELECT v FROM meta WHERE k = 'off'").first<string>("v")) === "1", t: Date.now() };
+	return off.v;
+}
+
+// The device a request's bearer token belongs to.
+async function device(req: Request, env: Env): Promise<string | undefined> {
+	const t = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+	if (!t) return;
+	const h = await sha(t);
+	const row = await env.DB.prepare("SELECT token, seen FROM devices WHERE token = ?").bind(h).first<{ token: string; seen: number | null }>();
+	if (!row) return;
+	if (!row.seen || Date.now() - row.seen > 3600_000) await env.DB.prepare("UPDATE devices SET seen = ? WHERE token = ?").bind(Date.now(), h).run();
+	return h;
+}
+
+// The device a signed in browser belongs to.
+async function signedIn(req: Request, env: Env): Promise<string | undefined> {
+	const t = cookie(req, "s");
+	if (!t) return;
+	const row = await env.DB.prepare("SELECT device FROM sessions WHERE token = ? AND expires > ?").bind(await sha(t), Date.now()).first<{ device: string }>();
+	return row?.device;
+}
+
+const isHome = (req: Request, env: Env) => !!env.SYNC_KEY && req.headers.get("authorization") === `Bearer ${env.SYNC_KEY}`;
+
+// The extension
+
+async function pair(req: Request, env: Env) {
+	const ip = await sha(`${env.SYNC_KEY}:${req.headers.get("cf-connecting-ip") ?? ""}`);
+	const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices WHERE ip = ? AND created > ?").bind(ip, Date.now() - 3600_000).first<number>("n");
+	if ((n ?? 0) >= 5) return bad("too many new installs from here, try again in an hour", 429);
+	const t = token();
+	await env.DB.prepare("INSERT INTO devices (token, created, ip) VALUES (?, ?, ?)").bind(await sha(t), Date.now(), ip).run();
+	return json({ token: t });
+}
+
+async function seat(req: Request, env: Env) {
+	const dev = await device(req, env);
+	if (!dev) return bad("unknown device, pair again", 401);
+	const b = await body(req);
+	const code = String(b?.code ?? "").toUpperCase();
+	const id = String(b?.id ?? "");
+	const key = String(b?.key ?? "");
+	if (!/^[A-Z0-9]{3,8}$/.test(code) || !/^[A-Za-z0-9_-]{4,64}$/.test(id) || !/^[A-Za-z0-9_.~-]{4,256}$/.test(key)) return bad("not a seat");
+	const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM seats WHERE device = ? AND t > ?").bind(dev, Date.now() - 3600_000).first<number>("n");
+	if ((n ?? 0) >= 60) return bad("too many seats this hour", 429);
+	await env.DB.prepare("INSERT INTO seats (device, code, t) VALUES (?, ?, ?)").bind(dev, code, Date.now()).run();
+	const room = env.ROOM.get(env.ROOM.idFromName(code));
+	const status = await room.seat({ code, id, key, device: dev } satisfies Seat);
+	return json({ status });
+}
+
+// A one time link that signs the browser in as this device.
+async function loginLink(req: Request, env: Env, origin: string) {
+	const dev = await device(req, env);
+	if (!dev) return bad("unknown device, pair again", 401);
+	const c = token();
+	await env.DB.prepare("INSERT INTO logins (code, device, expires) VALUES (?, ?, ?)").bind(await sha(c), dev, Date.now() + 5 * 60_000).run();
+	const base = origin.startsWith("http://localhost") ? origin : origin.replace(/^http:/, "https:");
+	return json({ url: `${base}/login?c=${c}` });
+}
+
+async function login(url: URL, env: Env) {
+	const c = url.searchParams.get("c") ?? "";
+	const row = await env.DB.prepare("DELETE FROM logins WHERE code = ? AND expires > ? RETURNING device").bind(await sha(c), Date.now()).first<{ device: string }>();
+	if (!row) return new Response(null, { status: 302, headers: { location: "/me?expired=1" } });
+	const t = token();
+	await env.DB.prepare("INSERT INTO sessions (token, device, expires) VALUES (?, ?, ?)").bind(await sha(t), row.device, Date.now() + 30 * DAY).run();
+	const secure = url.protocol === "https:" ? " Secure;" : "";
+	return new Response(null, {
+		status: 302,
+		headers: { location: "/me", "set-cookie": `s=${t}; Path=/; HttpOnly;${secure} SameSite=Lax; Max-Age=${30 * 86400}` },
+	});
+}
+
+// Settings
+
+type Profile = { hidden: boolean; show: Record<string, boolean> };
+
+async function profile(env: Env, name: string): Promise<Profile> {
+	const row = await env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(name.toLowerCase()).first<{ hidden: number; show: string }>();
+	const saved = row ? (JSON.parse(row.show) as Record<string, boolean>) : {};
+	return { hidden: !!row?.hidden, show: Object.fromEntries(SHOW.map((k) => [k, saved[k] !== false])) };
+}
+
+async function me(req: Request, env: Env) {
+	const dev = await signedIn(req, env);
+	if (!dev) return json({ signedIn: false });
+	const names = (await env.DB.prepare("SELECT name FROM device_names WHERE device = ? ORDER BY seen DESC").bind(dev).all<{ name: string }>()).results;
+	const out = [];
+	for (const { name } of names) out.push({ name, ...(await profile(env, name)) });
+	return json({ signedIn: true, names: out });
+}
+
+async function saveMe(req: Request, env: Env) {
+	const dev = await signedIn(req, env);
+	if (!dev) return bad("sign in from the extension", 401);
+	const b = await body(req);
+	const name = String(b?.name ?? "");
+	const mine = await env.DB.prepare("SELECT 1 AS ok FROM device_names WHERE device = ? AND name = ?").bind(dev, name).first("ok");
+	if (!mine) return bad("not one of your names", 403);
+	const show = Object.fromEntries(SHOW.map((k) => [k, (b?.show as Record<string, unknown> | undefined)?.[k] !== false]));
+	await env.DB.prepare(
+		"INSERT INTO profiles (name, hidden, show, updated) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET hidden = excluded.hidden, show = excluded.show, updated = excluded.updated",
+	)
+		.bind(name.toLowerCase(), b?.hidden ? 1 : 0, JSON.stringify(show), Date.now())
+		.run();
+	return json({ ok: true, ...(await profile(env, name)) });
+}
+
+async function logout(req: Request, env: Env) {
+	const t = cookie(req, "s");
+	if (t) await env.DB.prepare("DELETE FROM sessions WHERE token = ?").bind(await sha(t)).run();
+	return json({ ok: true }, 200, { "set-cookie": "s=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0" });
+}
+
+// Who is left out of everything public: bots, and players who hid their page.
+
+async function botList(env: Env): Promise<string[]> {
+	const v = await env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'").first<string>("v");
+	return ((v ? JSON.parse(v) : []) as string[]).map((n) => n.toLowerCase());
+}
+async function hiddenList(env: Env): Promise<string[]> {
+	return (await env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1").all<{ name: string }>()).results.map((r) => r.name);
+}
+async function unseen(env: Env): Promise<Set<string>> {
+	return new Set([...(await hiddenList(env)), ...(await botList(env))]);
+}
+
+// The leaderboard
+
+type BoardRow = { place: number; name: string; rating: number; games: number; wins: number; skin?: string | null; helmet?: string | null };
+type News = { kind: string; name: string; data: Record<string, unknown> };
+
+// What changed from one leaderboard to the next: lines for the news, and the writes that keep
+// lb_names up to date. Only names whose games or rating changed, or who joined or left, are written.
+function changes(env: Env, t: number, prevT: number | null, prev: BoardRow[], next: BoardRow[]): D1PreparedStatement[] {
+	const ops: D1PreparedStatement[] = [];
+	const news = (kind: string, name: string, data: Record<string, unknown>) =>
+		ops.push(env.DB.prepare("INSERT INTO news (t, kind, name, data) VALUES (?, ?, ?, ?)").bind(t, kind, name, JSON.stringify(data)));
+	const put = env.DB.prepare(
+		`INSERT INTO lb_names (key, name, place, rating, games, wins, skin, helmet, best, peak, first_t) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (key) DO UPDATE SET
+		   last_played = CASE WHEN lb_names.games IS NOT excluded.games OR lb_names.rating IS NOT excluded.rating THEN excluded.first_t ELSE lb_names.last_played END,
+		   name = excluded.name, place = excluded.place, rating = excluded.rating, games = excluded.games, wins = excluded.wins,
+		   skin = excluded.skin, helmet = excluded.helmet, best = MIN(lb_names.best, excluded.best), peak = MAX(lb_names.peak, excluded.peak),
+		   left_t = NULL, last_t = NULL, bar = NULL`,
+	);
+	const was = new Map(prev.map((r) => [r.name.toLowerCase(), r]));
+	const now = new Set(next.map((r) => r.name.toLowerCase()));
+	const first = prev.find((r) => r.place === 1);
+	for (const r of next) {
+		const p = was.get(r.name.toLowerCase());
+		if (!p || p.games !== r.games || p.rating !== r.rating || !prev.length)
+			ops.push(put.bind(r.name.toLowerCase(), r.name, r.place, r.rating, r.games, r.wins, r.skin ?? null, r.helmet ?? null, r.place, r.rating, t));
+		if (!prev.length) continue;
+		if (!p) news("joined", r.name, { place: r.place, rating: r.rating });
+		if (r.place === 1 && first && first.name.toLowerCase() !== r.name.toLowerCase()) news("first", r.name, { from: first.name, rating: r.rating });
+		else if (p && p.place > 10 && r.place <= 10) news("top10", r.name, { place: r.place, was: p.place });
+		if (p && r.rating >= 1500 && Math.floor(p.rating / 100) < Math.floor(r.rating / 100)) news("milestone", r.name, { rating: Math.floor(r.rating / 100) * 100 });
+		if (p && p.place - r.place >= 15) news("climb", r.name, { place: r.place, was: p.place });
+	}
+	const bar = next.length ? Math.min(...next.map((r) => r.rating)) : 0;
+	for (const p of prev) {
+		if (now.has(p.name.toLowerCase())) continue;
+		ops.push(
+			env.DB.prepare("UPDATE lb_names SET left_t = ?, last_t = ?, bar = ?, rating = ?, place = ? WHERE key = ?").bind(t, prevT, bar, p.rating, p.place, p.name.toLowerCase()),
+		);
+		// rated high enough to stay, so hidden, banned or renamed rather than pushed off
+		if (p.rating >= bar) news("gone", p.name, { rating: p.rating, place: p.place });
+	}
+	return ops;
+}
+
+// Stores a leaderboard unless it is the same as the one before, with what changed.
+async function storeBoard(env: Env, t: number, rows: BoardRow[]): Promise<boolean> {
+	const text = JSON.stringify(rows);
+	if (await env.DB.prepare("SELECT 1 AS ok FROM boards WHERE t = ?").bind(t).first("ok")) return false;
+	const prev = await env.DB.prepare("SELECT t, rows FROM boards WHERE t < ? ORDER BY t DESC LIMIT 1").bind(t).first<{ t: number; rows: string }>();
+	if (prev?.rows === text) return false;
+	const ops = [env.DB.prepare("INSERT OR IGNORE INTO boards (t, rows) VALUES (?, ?)").bind(t, text), ...changes(env, t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], rows)];
+	for (let i = 0; i < ops.length; i += 100) await env.DB.batch(ops.slice(i, i + 100));
+	return true;
+}
+
+// Works the news and lb_names out again from the stored leaderboards, a few at a time.
+async function replay(env: Env, after: number) {
+	if (!after) await env.DB.batch([env.DB.prepare("DELETE FROM news"), env.DB.prepare("DELETE FROM lb_names")]);
+	const list = (await env.DB.prepare("SELECT t, rows FROM boards WHERE t > ? ORDER BY t LIMIT 25").bind(after).all<{ t: number; rows: string }>()).results;
+	let prev = await env.DB.prepare("SELECT t, rows FROM boards WHERE t <= ? ORDER BY t DESC LIMIT 1").bind(after).first<{ t: number; rows: string }>();
+	const ops: D1PreparedStatement[] = [];
+	for (const b of list) {
+		ops.push(...changes(env, b.t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], JSON.parse(b.rows)));
+		prev = b;
+	}
+	for (let i = 0; i < ops.length; i += 100) await env.DB.batch(ops.slice(i, i + 100));
+	return { done: list.length < 25, after: list.at(-1)?.t ?? after };
+}
+
+async function board(env: Env) {
+	const latest = await env.DB.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").first<{ t: number; rows: string }>();
+	const base =
+		latest &&
+		((await env.DB.prepare("SELECT t, rows FROM boards WHERE t <= ? ORDER BY t DESC LIMIT 1").bind(latest.t - DAY).first<{ t: number; rows: string }>()) ??
+			(await env.DB.prepare("SELECT t, rows FROM boards ORDER BY t LIMIT 1").first<{ t: number; rows: string }>()));
+	const skip = await unseen(env);
+	const keep = (r: { name: string }) => !skip.has(r.name.toLowerCase());
+	const now = ((latest ? JSON.parse(latest.rows) : []) as BoardRow[]).filter(keep);
+	const then = base && base.t !== latest?.t ? (JSON.parse(base.rows) as BoardRow[]).filter(keep) : [];
+	const thenBy = new Map(then.map((r) => [r.name.toLowerCase(), r]));
+	const nowBy = new Set(now.map((r) => r.name.toLowerCase()));
+	const keys = (await env.DB.prepare("SELECT key FROM players WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...nowBy])).all<{ key: string }>()).results;
+	const tracked = new Set(keys.map((k) => k.key));
+	const rows = now.map((r) => {
+		const p = thenBy.get(r.name.toLowerCase());
+		return { ...r, was: p ? { place: p.place, rating: p.rating, games: p.games, wins: p.wins } : null, tracked: tracked.has(r.name.toLowerCase()) };
+	});
+	const moves = rows
+		.filter((r) => r.was && r.was.games !== r.games)
+		.map((r) => ({ name: r.name, skin: r.skin, place: r.place, rating: r.rating, change: r.rating - r.was!.rating, climbed: r.was!.place - r.place, played: r.games - r.was!.games, won: r.wins - r.was!.wins }))
+		.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
+	const joined = then.length ? rows.filter((r) => !r.was) : [];
+	const removed = then.filter((r) => !nowBy.has(r.name.toLowerCase()));
+	const news = (await env.DB.prepare("SELECT t, kind, name, data FROM news ORDER BY t DESC, id DESC LIMIT 80").all<{ t: number; kind: string; name: string; data: string }>()).results
+		.filter(keep)
+		.slice(0, 40)
+		.map((n) => ({ t: n.t, kind: n.kind, name: n.name, ...JSON.parse(n.data) }));
+	// taken off: left while rated high enough to stay
+	const gone = (
+		await env.DB.prepare("SELECT name, rating, place, best, peak, skin, helmet, left_t, last_t FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar ORDER BY left_t DESC LIMIT 50").all<{
+			name: string;
+		}>()
+	).results.filter(keep);
+	// playing now: on the board and their games or rating changed in the last half hour
+	let active: Record<string, unknown>[] = [];
+	if (latest) {
+		const half = await env.DB.prepare("SELECT rows FROM boards WHERE t <= ? ORDER BY t DESC LIMIT 1").bind(latest.t - 1_800_000).first<string>("rows");
+		const before = new Map(((half ? JSON.parse(half) : []) as BoardRow[]).map((r) => [r.name.toLowerCase(), r]));
+		const recent = (
+			await env.DB.prepare("SELECT key, last_played FROM lb_names WHERE left_t IS NULL AND last_played >= ?").bind(latest.t - 1_800_000).all<{ key: string; last_played: number }>()
+		).results;
+		const at = new Map(recent.map((r) => [r.key, r.last_played]));
+		active = rows
+			.filter((r) => at.has(r.name.toLowerCase()))
+			.map((r) => {
+				const b = before.get(r.name.toLowerCase());
+				return { name: r.name, skin: r.skin, place: r.place, rating: r.rating, played: b ? r.games - b.games : null, change: b ? r.rating - b.rating : null, last: at.get(r.name.toLowerCase()) };
+			})
+			.sort((a, b) => b.last! - a.last!);
+	}
+	return json({ t: latest?.t ?? null, since: then.length ? base!.t : null, rows, moves, joined, removed, gone, active, news });
+}
+
+// Players
+
+async function players(env: Env, url: URL) {
+	const q = norm(url.searchParams.get("q") ?? "");
+	const skip = JSON.stringify([...(await unseen(env))]);
+	const rows = q
+		? await env.DB.prepare(
+				`SELECT name, games, wins, ranked, rating, skin, last FROM players
+				 WHERE norm LIKE ? AND key NOT IN (SELECT value FROM json_each(?))
+				 ORDER BY (norm = ?) DESC, (norm LIKE ?) DESC, games DESC LIMIT 100`,
+			)
+				.bind(`%${q}%`, skip, q, `${q}%`)
+				.all()
+		: await env.DB.prepare(
+				`SELECT name, games, wins, ranked, rating, skin, last FROM players
+				 WHERE key NOT IN (SELECT value FROM json_each(?)) ORDER BY games DESC LIMIT 200`,
+			)
+				.bind(skip)
+				.all();
+	// few hits: letters in order with anything between, so "zsk" finds "zeroskill"
+	if (q && rows.results.length < 10 && q.length >= 2) {
+		const loose = await env.DB.prepare(
+			`SELECT name, games, wins, ranked, rating, skin, last FROM players
+			 WHERE norm LIKE ? AND norm NOT LIKE ? AND key NOT IN (SELECT value FROM json_each(?)) ORDER BY games DESC LIMIT 30`,
+		)
+			.bind(`%${q.split("").join("%")}%`, `%${q}%`, skip)
+			.all();
+		rows.results.push(...loose.results);
+	}
+	const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM players").first<number>("n");
+	return json({ q, rows: rows.results, total });
+}
+
+type Line = { id?: string; t: number; rating?: number | null; delta: number | null; place: number | null; ranked?: boolean | number; players?: number };
+
+async function player(env: Env, name: string) {
+	const key = name.toLowerCase();
+	if ((await unseen(env)).has(key)) return bad("no such player", 404);
+	const p = await profile(env, name);
+	const results = (
+		await env.DB.prepare(
+			`SELECT game, t, ranked, players, place, rating, delta, name, skin FROM results
+			 WHERE name = ? AND game NOT IN (SELECT r.game FROM results r WHERE lower(r.name) IN (SELECT value FROM json_each(?))) ORDER BY t`,
+		)
+			.bind(name, JSON.stringify(await botList(env)))
+			.all<{ game: string; t: number; ranked: number; players: number; place: number; rating: number; delta: number; name: string; skin: string }>()
+	).results;
+	const snap = await env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'player' AND key = ?").bind(key).first<{ t: number; data: string }>();
+	const latest = await env.DB.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").first<{ t: number; rows: string }>();
+	const row = ((latest ? JSON.parse(latest.rows) : []) as BoardRow[]).find((r) => r.name.toLowerCase() === key) ?? null;
+	if (!results.length && !snap && !row) return bad("no such player", 404);
+	const home = snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {};
+	const last = results.at(-1);
+	// the site's own results, and home's for games it was not in. Two copies of one game end within two minutes
+	const merge = (own: Line[], from: Line[]) => {
+		const out = own.slice();
+		for (const h of from) if (!own.some((o) => Math.abs(o.t - h.t) < 120_000)) out.push(h);
+		return out.sort((a, b) => a.t - b.t);
+	};
+	const out: Record<string, unknown> = {
+		name: (home.name as string) ?? last?.name ?? row?.name ?? name,
+		skin: (home.skin as string) ?? last?.skin ?? row?.skin ?? null,
+		board: row,
+		board_t: latest?.t ?? null,
+		show: p.show,
+		computed: snap?.t ?? null,
+	};
+	if (p.show.rating)
+		out.ratings = merge(
+			results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
+			((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
+		).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
+	if (p.show.games)
+		out.games = merge(
+			results.map((r) => ({ id: r.game, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta })),
+			(home.recent as Line[]) ?? [],
+		)
+			.slice(-100)
+			.reverse()
+			.map((r) => ({ id: r.id, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta }));
+	for (const k of ["stats", "opponents", "typing"] as const) if (p.show[k] && home[k] != null) out[k] = home[k];
+	return json(out);
+}
+
+// A game: from home when it has it, else the places and ratings the room saved.
+async function game(env: Env, id: string) {
+	const hidden = new Set(await hiddenList(env));
+	const bots = new Set(await botList(env));
+	const g = await env.DB.prepare("SELECT data FROM games WHERE id = ?").bind(id).first<string>("data");
+	let v: Record<string, unknown>;
+	if (g) v = JSON.parse(g);
+	else {
+		const rows = (await env.DB.prepare("SELECT * FROM results WHERE game = ? ORDER BY place IS NULL, place").bind(id).all<Record<string, unknown>>()).results;
+		if (!rows.length || rows.some((r) => bots.has(String(r.name).toLowerCase()))) return bad("no such game", 404);
+		v = {
+			id,
+			code: rows[0].code,
+			ended: rows[0].t,
+			ranked: rows[0].ranked,
+			winner: rows.find((r) => r.place === 1)?.name ?? null,
+			players: rows.map((r) => ({ name: r.name, skin: r.skin, place: r.place, rating: r.rating, delta: r.delta })),
+			rounds: [],
+			turns: [],
+		};
+	}
+	for (const p of v.players as { name: string; skin?: string | null; bot?: boolean; link?: boolean }[]) {
+		p.link = !p.bot;
+		delete p.bot;
+		if (hidden.has(p.name.toLowerCase())) Object.assign(p, { name: "Hidden", skin: null, link: false });
+	}
+	if (typeof v.winner === "string" && hidden.has(v.winner.toLowerCase())) v.winner = "Hidden";
+	return json(v);
+}
+
+// Players online, from the polls
+
+async function global(env: Env, url: URL) {
+	const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 1, 1), 30);
+	const now = Date.now();
+	const from = now - days * DAY;
+	const bucket = Math.max(300_000, Math.floor((days * DAY) / 300));
+	const series = (
+		await env.DB.prepare(
+			"SELECT (t / ?1) * ?1 AS t, MAX(online) AS peak, AVG(online) AS avg, MAX(rooms) AS rooms, MAX(playing) AS playing FROM polls WHERE t >= ?2 GROUP BY t / ?1 ORDER BY t",
+		)
+			.bind(bucket, from)
+			.all()
+	).results;
+	const last = await env.DB.prepare("SELECT t, online, rooms, playing FROM polls ORDER BY t DESC LIMIT 1").first();
+	const peak = await env.DB.prepare("SELECT t, online FROM polls WHERE t >= ? ORDER BY online DESC LIMIT 1").bind(from).first();
+	const avg = await env.DB.prepare("SELECT AVG(online) AS v FROM polls WHERE t >= ?").bind(from).first<number>("v");
+	const hours = (
+		await env.DB.prepare("SELECT (t / 3600000) % 24 AS hour, AVG(online) AS avg FROM polls WHERE t >= ? GROUP BY hour ORDER BY hour").bind(now - 30 * DAY).all()
+	).results;
+	const daily = (await env.DB.prepare("SELECT day, date, players FROM days ORDER BY day DESC LIMIT 30").all()).results.reverse();
+	const lastDay = await env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE t >= ?").bind(now - DAY).first<number>("n");
+	const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM games").first<number>("n");
+	const hidden = new Set(await hiddenList(env));
+	const recent = (
+		await env.DB.prepare(
+			`SELECT id, t, ranked, json_extract(data, '$.winner') AS winner, json_array_length(data, '$.players') AS players, json_array_length(data, '$.rounds') AS rounds
+			 FROM games ORDER BY t DESC LIMIT 40`,
+		).all<{ winner: string | null }>()
+	).results.map((g) => (g.winner && hidden.has(g.winner.toLowerCase()) ? { ...g, winner: "Hidden" } : g));
+	return json({ days, now: last, peak, avg, series, hours, daily, lastDay, total, recent });
+}
+
+// The game's public rooms right now.
+async function live(env: Env) {
+	const r = await fetch(`${env.GAME}/api/party/rooms`, { headers: { "user-agent": UA, "x-minellion": "1" } }).catch(() => null);
+	if (!r?.ok) return bad("the game did not answer", 502);
+	const v = (await r.json()) as { playing?: number; rooms?: Record<string, unknown>[] };
+	const rooms = (v.rooms ?? []).map((x) => ({ host: x.host, skin: x.skin, players: x.players, max: x.max, hearts: x.hearts, phase: x.phase, startsIn: x.startsIn }));
+	return json({ playing: v.playing ?? null, rooms });
+}
+
+// Home
+
+async function sync(req: Request, env: Env, url: URL, parts: string[]) {
+	if (!isHome(req, env)) return bad("no", 401);
+	const items = async <T>() => {
+		const b = await body(req);
+		return (Array.isArray(b?.items) ? b.items : []) as T[];
+	};
+	const run = async (ops: D1PreparedStatement[]) => {
+		for (let i = 0; i < ops.length; i += 100) await env.DB.batch(ops.slice(i, i + 100));
+	};
+	switch (parts[0]) {
+		case "chunks": {
+			const after = Number(url.searchParams.get("after") ?? 0) || 0;
+			const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 100) || 100, 1), 500);
+			const rows = (await env.DB.prepare("SELECT id, session, t, events FROM chunks WHERE id > ? ORDER BY id LIMIT ?").bind(after, limit).all<{ id: number; session: string; t: number; events: string }>()).results;
+			return json({ chunks: rows.map((r) => ({ id: r.id, session: r.session, t: r.t, events: JSON.parse(r.events) })) });
+		}
+		case "ack": {
+			const b = await body(req);
+			await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('acked', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(String(Number(b?.upto) || 0)).run();
+			return json({ ok: true });
+		}
+		case "snapshots": {
+			const list = (await items<{ kind: string; key: string; data: Record<string, unknown> | null }>()).filter((i) => typeof i.kind === "string" && typeof i.key === "string");
+			const put = env.DB.prepare("INSERT INTO snapshots (kind, key, t, data) VALUES (?, ?, ?, ?) ON CONFLICT (kind, key) DO UPDATE SET t = excluded.t, data = excluded.data");
+			const del = env.DB.prepare("DELETE FROM snapshots WHERE kind = ? AND key = ?");
+			const index = env.DB.prepare(
+				`INSERT INTO players (key, name, norm, games, wins, ranked, rating, skin, last) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+				 ON CONFLICT (key) DO UPDATE SET name = excluded.name, norm = excluded.norm, games = excluded.games, wins = excluded.wins,
+				 ranked = excluded.ranked, rating = excluded.rating, skin = excluded.skin, last = excluded.last`,
+			);
+			const ops: D1PreparedStatement[] = [];
+			for (const i of list) {
+				const key = i.key.toLowerCase();
+				if (i.data == null) {
+					ops.push(del.bind(i.kind, key));
+					if (i.kind === "player") ops.push(env.DB.prepare("DELETE FROM players WHERE key = ?").bind(key));
+					continue;
+				}
+				ops.push(put.bind(i.kind, key, Date.now(), JSON.stringify(i.data)));
+				if (i.kind === "player") {
+					const s = (i.data.stats ?? {}) as Record<string, number | null>;
+					const ranked = (i.data.ranked ?? []) as { rating: number | null }[];
+					const name = String(i.data.name ?? i.key);
+					ops.push(index.bind(key, name, norm(name), s.games ?? 0, s.wins ?? 0, s.ranked ?? 0, ranked.at(-1)?.rating ?? null, (i.data.skin as string) ?? null, s.last ?? null));
+				}
+			}
+			await run(ops);
+			return json({ ok: true, stored: list.length });
+		}
+		case "games": {
+			const list = await items<{ id: string; data: { ended?: number; ranked?: number } }>();
+			const put = env.DB.prepare("INSERT INTO games (id, t, ranked, data) VALUES (?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET t = excluded.t, ranked = excluded.ranked, data = excluded.data");
+			const del = env.DB.prepare("DELETE FROM games WHERE id = ?");
+			await run(
+				list.filter((g) => typeof g.id === "string").map((g) => (g.data ? put.bind(g.id, Math.round(g.data.ended ?? 0), g.data.ranked ? 1 : 0, JSON.stringify(g.data)) : del.bind(g.id))),
+			);
+			return json({ ok: true, stored: list.length });
+		}
+		case "boards": {
+			const list = (await items<{ t: number; rows: BoardRow[] }>()).filter((b) => Number.isFinite(b.t) && Array.isArray(b.rows)).sort((a, b) => a.t - b.t);
+			let stored = 0;
+			for (const b of list) if (await storeBoard(env, Math.round(b.t), b.rows)) stored++;
+			return json({ ok: true, stored });
+		}
+		case "polls": {
+			const list = await items<{ t: number; online: number | null; rooms: number | null; playing: number | null }>();
+			const put = env.DB.prepare("INSERT OR IGNORE INTO polls (t, online, rooms, playing) VALUES (?, ?, ?, ?)");
+			await run(list.filter((p) => Number.isFinite(p.t)).map((p) => put.bind(Math.round(p.t), p.online ?? null, p.rooms ?? null, p.playing ?? null)));
+			return json({ ok: true, stored: list.length });
+		}
+		case "days": {
+			const list = await items<{ day: number; date: string | null; players: number | null; t: number }>();
+			const put = env.DB.prepare(
+				"INSERT INTO days (day, date, players, t) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET date = excluded.date, players = MAX(COALESCE(players, 0), excluded.players), t = MAX(t, excluded.t)",
+			);
+			await run(list.filter((d) => Number.isFinite(d.day)).map((d) => put.bind(d.day, d.date ?? null, d.players ?? null, Math.round(d.t ?? 0))));
+			return json({ ok: true, stored: list.length });
+		}
+		case "replay": {
+			const b = await body(req);
+			return json(await replay(env, Number(b?.after) || 0));
+		}
+		case "meta": {
+			const b = await body(req);
+			if (Array.isArray(b?.bots)) await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('bots', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(b.bots.map(String))).run();
+			return json({ ok: true });
+		}
+		case "profiles": {
+			const rows = (await env.DB.prepare("SELECT name, hidden, show, updated FROM profiles").all()).results;
+			return json({ profiles: rows });
+		}
+		case "status": {
+			const c = await env.DB.prepare("SELECT COUNT(*) AS n, MAX(id) AS last FROM chunks").first();
+			const d = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices").first<number>("n");
+			const acked = await env.DB.prepare("SELECT v FROM meta WHERE k = 'acked'").first<string>("v");
+			return json({ chunks: c, devices: d, acked: Number(acked ?? 0), off: await isOff(env) });
+		}
+	}
+	return bad("no such sync route", 404);
+}
+
+// Pictures and the font from the game, cached here so the site does not send visitors there.
+async function asset(env: Env, url: URL, ctx: ExecutionContext) {
+	const path = url.pathname;
+	const safe = /^[A-Za-z0-9/_.-]+$/.test(path) && !path.includes("..");
+	const pic = /\.(png|ttf)$/.test(path) && /^\/(img|skins|fonts|mc)\//.test(path);
+	const skin = path === "/api/skin.png" && /^(?:[a-z]+=[A-Za-z0-9_.-]+&?)+$/.test(url.search.slice(1));
+	if (!safe || !(pic || skin)) return new Response("not found", { status: 404 });
+	const key = new Request(url.toString());
+	const hit = await caches.default.match(key);
+	if (hit) return hit;
+	const up = await fetch(`${env.GAME}${path}${skin ? url.search : ""}`, { headers: { "user-agent": UA } });
+	if (!up.ok) return new Response("not found", { status: 404 });
+	const res = new Response(up.body, {
+		headers: { "content-type": up.headers.get("content-type") ?? "application/octet-stream", "cache-control": "public, max-age=604800" },
+	});
+	ctx.waitUntil(caches.default.put(key, res.clone()));
+	return res;
+}
+
+// Cron: the leaderboard, the rooms, the day's players, and clearing out what is no longer needed.
+
+async function poll(env: Env) {
+	const get = async (path: string) => {
+		const r = await fetch(`${env.GAME}${path}`, { headers: { "user-agent": UA, "x-minellion": "1" } });
+		if (!r.ok) throw new Error(`${path} ${r.status}`);
+		return r.json() as Promise<Record<string, unknown>>;
+	};
+	const now = Date.now();
+	const [lb, rooms, today] = await Promise.allSettled([get("/api/party/leaderboard"), get("/api/party/rooms"), get("/api/today")]);
+	if (lb.status === "fulfilled") {
+		const rows = ((lb.value.rows ?? []) as BoardRow[]).map((r) => ({ place: r.place, name: r.name, rating: r.rating, games: r.games, wins: r.wins, skin: r.skin ?? null, helmet: r.helmet ?? null }));
+		if (rows.length) await storeBoard(env, now, rows);
+	} else console.error("leaderboard", String(lb.reason));
+	if (rooms.status === "fulfilled") {
+		const list = (rooms.value.rooms ?? []) as { phase?: string }[];
+		await env.DB.prepare("INSERT OR IGNORE INTO polls (t, online, rooms, playing) VALUES (?, ?, ?, ?)")
+			.bind(now, (rooms.value.playing as number) ?? null, list.length, list.filter((r) => r.phase && r.phase !== "lobby").length)
+			.run();
+	} else console.error("rooms", String(rooms.reason));
+	if (today.status === "fulfilled" && Number.isFinite(today.value.day)) {
+		await env.DB.prepare(
+			"INSERT INTO days (day, date, players, t) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET date = excluded.date, players = MAX(COALESCE(players, 0), excluded.players), t = excluded.t",
+		)
+			.bind(today.value.day, (today.value.date as string) ?? null, (today.value.players as number) ?? null, now)
+			.run();
+	} else if (today.status === "rejected") console.error("today", String(today.reason));
+}
+
+async function prune(env: Env) {
+	const now = Date.now();
+	const acked = Number((await env.DB.prepare("SELECT v FROM meta WHERE k = 'acked'").first<string>("v")) ?? 0);
+	await env.DB.batch([
+		env.DB.prepare("DELETE FROM chunks WHERE id <= ? AND t < ?").bind(acked, now - 7 * DAY),
+		env.DB.prepare("DELETE FROM logins WHERE expires < ?").bind(now),
+		env.DB.prepare("DELETE FROM sessions WHERE expires < ?").bind(now),
+		env.DB.prepare("DELETE FROM seats WHERE t < ?").bind(now - 7 * DAY),
+		env.DB.prepare("DELETE FROM boards WHERE t < ?").bind(now - 120 * DAY),
+	]);
+}
+
+const OFF_PAGE = `<!doctype html><meta charset="utf-8"><title>minellion stats</title><body style="margin:0;background:#0b0b0b;color:#858585;font:14px ui-monospace,monospace;display:grid;place-items:center;height:100vh">Off for now.</body>`;
+
+export default {
+	async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+		const url = new URL(req.url);
+		const path = url.pathname;
+		const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
+		try {
+			if (parts[0] === "api" && parts[1] === "sync") return await sync(req, env, url, parts.slice(2));
+			// what the extension sends goes on while the site is off
+			if (req.method === "POST" && path === "/api/pair") return await pair(req, env);
+			if (req.method === "POST" && path === "/api/seat") return await seat(req, env);
+			// the userscript updates itself from here
+			if (path === "/minellion-stats.user.js") return env.ASSETS.fetch(req);
+			if (await isOff(env)) {
+				return parts[0] === "api" ? bad("the site is off", 503) : new Response(OFF_PAGE, { status: 503, headers: { "content-type": "text/html" } });
+			}
+			if (path === "/login") return await login(url, env);
+			if (path === "/api/skin.png" || /^\/(img|skins|fonts|mc)\//.test(path)) return await asset(env, url, ctx);
+			if (parts[0] !== "api") return env.ASSETS.fetch(req);
+			switch (`${req.method} /${parts[1] ?? ""}`) {
+				case "POST /login":
+					return await loginLink(req, env, url.origin);
+				case "GET /me":
+					return await me(req, env);
+				case "POST /me":
+					return await saveMe(req, env);
+				case "POST /logout":
+					return await logout(req, env);
+				case "GET /board":
+					return await cached(req, ctx, 60, () => board(env));
+				case "GET /players":
+					return await cached(req, ctx, 120, () => players(env, url));
+				case "GET /player":
+					return parts[2] ? await cached(req, ctx, 60, () => player(env, parts[2])) : bad("send a name");
+				case "GET /game":
+					return parts[2] ? await cached(req, ctx, 600, () => game(env, parts[2])) : bad("send a game");
+				case "GET /global":
+					return await cached(req, ctx, 120, () => global(env, url));
+				case "GET /live":
+					return await cached(req, ctx, 30, () => live(env));
+			}
+			return bad("not found", 404);
+		} catch (e) {
+			console.error(path, String(e));
+			return bad("something went wrong", 500);
+		}
+	},
+
+	async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
+		ctx.waitUntil(poll(env).catch((e) => console.error("poll", String(e))));
+		ctx.waitUntil(prune(env).catch((e) => console.error("prune", String(e))));
+	},
+} satisfies ExportedHandler<Env>;
