@@ -542,7 +542,7 @@ async function showMe() {
       <label class="tog" style="margin-top:12px"><input type="checkbox" data-hidden ${n.hidden ? "checked" : ""}> Hide my page</label>
       <div class="row" style="margin-top:6px;gap:22px;flex-wrap:wrap">${SHOW.map(([k, l]) => `<label class="tog"><input type="checkbox" data-k="${k}" ${n.show[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
     </div>`).join("") : `<div class="empty">Play a game with the extension on and your name shows up here.</div>`}`;
-  $("#out").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); route(); });
+  $("#out").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); route(); meIcon(); });
   view.querySelectorAll(".card").forEach((card) => {
     const n = m.names[+card.dataset.i];
     card.addEventListener("change", async () => {
@@ -616,5 +616,21 @@ document.addEventListener("click", (e) => {
   const tr = e.target.closest("tr[data-href]");
   if (tr) go(tr.dataset.href);
 });
+// The top right: Get it, or once signed in your player head (the latest name you played as),
+// which goes to Me
+async function meIcon() {
+  const me = $("nav.top a.me"), get = $("nav.top a.get");
+  let m = null;
+  try {
+    m = await api("/api/me");
+  } catch {}
+  const n = m?.signedIn ? m.names?.[0] : null;
+  me.innerHTML = n ? head(n.skin, 26) : "Me";
+  me.title = m?.signedIn ? (m.names ?? []).map((x) => x.name).join(", ") || "Me" : "";
+  me.hidden = !m?.signedIn;
+  get.hidden = !!m?.signedIn;
+}
+
 window.addEventListener("popstate", route);
 route();
+meIcon();
