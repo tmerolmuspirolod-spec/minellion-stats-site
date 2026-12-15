@@ -273,7 +273,8 @@ async function board(env: Env) {
 	const then = base && base.t !== latest?.t ? (JSON.parse(base.rows) as BoardRow[]).filter(keep) : [];
 	const thenBy = new Map(then.map((r) => [r.name.toLowerCase(), r]));
 	const nowBy = new Set(now.map((r) => r.name.toLowerCase()));
-	const keys = (await env.DB.prepare("SELECT key FROM players WHERE key IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...nowBy])).all<{ key: string }>()).results;
+	// a page here: they send their games with the userscript or the extension
+	const keys = (await env.DB.prepare("SELECT DISTINCT lower(name) AS key FROM device_names WHERE lower(name) IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...nowBy])).all<{ key: string }>()).results;
 	const tracked = new Set(keys.map((k) => k.key));
 	const rows = now.map((r) => {
 		const p = thenBy.get(r.name.toLowerCase());
@@ -349,6 +350,18 @@ async function players(env: Env, url: URL) {
 			.bind(`%${q.split("").join("%")}%`, `%${q}%`, skip)
 			.all();
 		rows.results.push(...loose.results);
+	}
+	// starred players, asked for by name
+	const names = (url.searchParams.get("names") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean).slice(0, 100);
+	if (names.length && !q) {
+		const have = new Set(rows.results.map((r) => String(r.name).toLowerCase()));
+		const more = await env.DB.prepare(
+			`SELECT name, games, wins, ranked, rating, skin, last FROM players
+			 WHERE key IN (SELECT value FROM json_each(?)) AND key NOT IN (SELECT value FROM json_each(?))`,
+		)
+			.bind(JSON.stringify(names), skip)
+			.all();
+		rows.results.push(...more.results.filter((r) => !have.has(String(r.name).toLowerCase())));
 	}
 	const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM players").first<number>("n");
 	return json({ q, rows: rows.results, total });
