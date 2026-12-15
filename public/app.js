@@ -478,6 +478,7 @@ async function showGlobal() {
       ["In a game", fmt(g.now?.playing), "public rooms"],
       [`Peak ${span}`, fmt(g.peak?.online), g.peak ? when(g.peak.t) : ""],
       [`Average ${span}`, fmt(g.avg)],
+      ["Leaderboard", g.lb ? ago(g.lb) : "-", "updates every 5 min"],
     ])}
     <h2>Players online</h2>${g.series.length > 1 ? `<div class="chart" id="online"></div>` : `<div class="empty">Not enough counts yet.</div>`}
     <div class="two">

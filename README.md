@@ -40,6 +40,8 @@ npm run db:remote
 
 `npm run off` takes the site down and `npm run on` brings it back. While off it still takes seats, polls and syncs with home.
 
+Limits are in `src/budget.ts`, the higher ones until `HIGH_UNTIL` and the lower ones after. The site counts the rows it writes each day and stops taking home's pushes, new seats and its own polls past `writes`. Past `bytes` it turns down new games and clears the oldest. Static files are served without the Worker.
+
 ## API
 
 | Route | Who | Does |
