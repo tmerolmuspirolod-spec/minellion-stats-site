@@ -178,7 +178,7 @@ function chart(el, pts, o) {
 // Bars, one per label, the value on hover.
 function bars(items, tipFn) {
   const hi = Math.max(1, ...items.map((b) => b.v ?? 0));
-  return `<div class="bars">${items.map((b) => `<div class="b" title="${esc(tipFn(b))}"><i style="height:${((b.v ?? 0) * 100) / hi}%"></i><span>${esc(b.label)}</span></div>`).join("")}</div>`;
+  return `<div class="bars">${items.map((b) => `<div class="b" title="${esc(tipFn(b))}"><div class="col"><i style="height:${((b.v ?? 0) * 100) / hi}%"></i></div><span>${esc(b.label)}</span></div>`).join("")}</div>`;
 }
 
 const strip = (items) => `<div class="strip">${items.map(([k, v, sub]) => `<div><div class="k">${k}</div><div class="v px sh">${v}</div><div class="dim sub">${sub ?? ""}</div></div>`).join("")}</div>`;
@@ -186,18 +186,10 @@ const tile = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div cla
 
 // Leaderboard
 
-const NEWS = {
-  first: (n) => `${n.nm} took #1 from ${esc(n.from)}`,
-  top10: (n) => `${n.nm} is #${n.place}, up from #${n.was}`,
-  milestone: (n) => `${n.nm} passed ${fmt(n.rating)}`,
-  climb: (n) => `${n.nm} climbed from #${n.was} to #${n.place}`,
-  joined: (n) => `${n.nm} joined the leaderboard at #${n.place}`,
-  gone: (n) => `${n.nm} was taken off at #${n.place} with ${fmt(n.rating)}`,
-};
-
 async function showBoard() {
   const [b, g] = await Promise.all([api("/api/board"), api("/api/global?days=1").catch(() => null)]);
   const moved = new Map(b.moves.map((m) => [m.name, m]));
+  const playing = new Map(b.active.map((a) => [a.name, a]));
   const top = b.rows.slice(0, 3);
   const step = (r) => {
     if (!r) return "<div></div>";
@@ -224,17 +216,14 @@ async function showBoard() {
     <div class="tools"><input id="flt" placeholder="Filter" autocomplete="off" spellcheck="false"><span class="note"><i class="dot"></i> has a page here · changes are over 24 h</span></div>
     <div id="lb"></div>
     <div class="two">
-      <div><h2>Playing now</h2><div id="active"></div></div>
       <div><h2>Moves</h2><div id="moves"></div></div>
+      <div><h2>New to the leaderboard</h2><div id="fresh"></div></div>
     </div>
-    <div class="two">
-      <div><h2>News</h2><div id="news"></div></div>
-      <div><h2>Taken off the leaderboard</h2><div id="gone"></div></div>
-    </div>`;
+    <h2>Taken off the leaderboard</h2><div id="gone"></div>`;
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${r.tracked ? '<i class="dot"></i>' : ""}` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${r.tracked ? '<i class="dot"></i>' : ""}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
@@ -246,14 +235,6 @@ async function showBoard() {
     lb.set(b.rows.filter((r) => !q || r.name.toLowerCase().includes(q)));
   });
 
-  table($("#active"), b.active, [
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
-    { k: "place", label: "#", n: true, desc: false, html: (r) => `<span class="dim px">${r.place}</span>` },
-    { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
-    { k: "change", label: "Change", n: true, html: (r) => up(r.change) },
-    { k: "last", label: "Last game", n: true, html: (r) => `<span class="dim">${ago(r.last)}</span>` },
-  ], { name: "active", sort: "last", href: (r) => plink(r.name), empty: "No one in the top 100 has played in the last half hour." });
-
   table($("#moves"), b.moves, [
     { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
     { k: "change", label: "Rating", n: true, html: (r) => up(r.change) },
@@ -262,9 +243,13 @@ async function showBoard() {
     { k: "won", label: "Won", n: true },
   ], { name: "moves", sort: "change", href: (r) => plink(r.name), page: 15, empty: "Needs a day of leaderboards." });
 
-  $("#news").innerHTML = b.news.length
-    ? `<div class="board news">${b.news.map((n) => `<a class="item" href="${plink(n.name)}"><span>${(NEWS[n.kind] ?? (() => esc(n.kind)))({ ...n, nm: `<b>${esc(n.name)}</b>` })}</span><span class="dim">${ago(n.t)}</span></a>`).join("")}</div>`
-    : `<div class="empty">Nothing yet.</div>`;
+  table($("#fresh"), b.fresh, [
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
+    { k: "at", label: "Joined at", n: true, desc: false, html: (r) => `<span class="dim px">#${r.at}</span>` },
+    { k: "place", label: "Now", n: true, desc: false, html: (r) => `<span class="px">#${r.place}</span>` },
+    { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
+    { k: "t", label: "When", n: true, html: (r) => `<span class="dim" title="${when(r.t)}">${ago(r.t)}</span>` },
+  ], { name: "fresh", sort: "t", href: (r) => plink(r.name), page: 15, empty: "No one new yet." });
 
   table($("#gone"), b.gone, [
     { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
@@ -416,7 +401,6 @@ async function showGame(id) {
           ${rounds.length ? `<span>${rounds.length} rounds</span>` : ""}
           ${length ? `<span>${Math.max(1, Math.round(length / 60000))} min</span>` : ""}
           ${st.hearts ? `<span>${st.hearts} hearts</span>` : ""}
-          ${g.complete === 0 ? `<span class="bad">joined in the middle</span>` : ""}
         </div>
       </div>
     </div>
@@ -433,7 +417,7 @@ async function showGame(id) {
     { k: "place", label: "#", cls: "pl px", desc: false },
     { k: "name", label: "Player", v: (p) => p.name.toLowerCase(), html: (p) => who(p.name, p.skin) },
     { k: "out", label: "", v: (p) => p.out ?? "", html: (p) => `<span class="${p.out === "won" ? "acc" : "dim"}">${OUT[p.out] ?? ""}${p.out !== "won" && p.last_round ? ` in round ${p.last_round}` : ""}</span>` },
-    { k: "lives", label: "Hearts", n: true, html: (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.min(p.lives, 10))}</span>` : "") },
+    { k: "lives", label: "Hearts", n: true, html: (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.max(0, Math.min(p.lives, 10)))}</span>` : "") },
     { k: "rating", label: "Rating", n: true, html: (p) => (p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : "") },
     { k: "delta", label: "Change", n: true, html: (p) => up(p.delta) },
   ], { name: "places", sort: "place", desc: false, href: (p) => p.link && plink(p.name) });
@@ -538,9 +522,16 @@ async function showMe() {
 function showGet() {
   view.innerHTML = `<div class="prose">
     <h1 class="px sh">Get it</h1>
+    <h2>Userscript</h2>
     <ol class="steps">
       <li><div>Install <a class="acc" href="https://violentmonkey.github.io/" rel="noreferrer">Violentmonkey</a> or Tampermonkey in your browser.</div></li>
       <li><div>Open <a class="acc" href="/minellion-stats.user.js">minellion-stats.user.js</a> and press Install. It updates itself.</div></li>
+    </ol>
+    <h2>Chrome extension</h2>
+    <ol class="steps">
+      <li><div>Download <a class="acc" href="/minellion-stats-ext.zip">minellion-stats-ext.zip</a> and unzip it.</div></li>
+      <li><div>Open <code>chrome://extensions</code> and turn on Developer mode.</div></li>
+      <li><div>Press Load unpacked and pick the unzipped folder.</div></li>
     </ol>
   </div>`;
 }

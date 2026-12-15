@@ -285,10 +285,16 @@ async function board(env: Env) {
 		.sort((a, b) => Math.abs(b.change) - Math.abs(a.change));
 	const joined = then.length ? rows.filter((r) => !r.was) : [];
 	const removed = then.filter((r) => !nowBy.has(r.name.toLowerCase()));
-	const news = (await env.DB.prepare("SELECT t, kind, name, data FROM news ORDER BY t DESC, id DESC LIMIT 80").all<{ t: number; kind: string; name: string; data: string }>()).results
+	// new to the leaderboard: when they joined, at what place, and where they are now
+	const fresh = (await env.DB.prepare("SELECT t, name, data FROM news WHERE kind = 'joined' ORDER BY t DESC, id DESC LIMIT 150").all<{ t: number; name: string; data: string }>()).results
 		.filter(keep)
-		.slice(0, 40)
-		.map((n) => ({ t: n.t, kind: n.kind, name: n.name, ...JSON.parse(n.data) }));
+		.filter((n, i, all) => all.findIndex((x) => x.name.toLowerCase() === n.name.toLowerCase()) === i)
+		.flatMap((n) => {
+			const d = JSON.parse(n.data) as { place: number };
+			const r = rows.find((x) => x.name.toLowerCase() === n.name.toLowerCase());
+			return r ? [{ t: n.t, name: n.name, skin: r.skin, at: d.place, place: r.place, rating: r.rating }] : [];
+		})
+		.slice(0, 50);
 	// taken off: left while rated high enough to stay
 	const gone = (
 		await env.DB.prepare("SELECT name, rating, place, best, peak, skin, helmet, left_t, last_t FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar ORDER BY left_t DESC LIMIT 50").all<{
@@ -312,7 +318,7 @@ async function board(env: Env) {
 			})
 			.sort((a, b) => b.last! - a.last!);
 	}
-	return json({ t: latest?.t ?? null, since: then.length ? base!.t : null, rows, moves, joined, removed, gone, active, news });
+	return json({ t: latest?.t ?? null, since: then.length ? base!.t : null, rows, moves, joined, removed, gone, active, fresh });
 }
 
 // Players
