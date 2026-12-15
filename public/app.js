@@ -336,6 +336,8 @@ async function showPlayer(name) {
       ${tile("Answer time", secs(s.answer_time), "on a pass")}
       ${tile("Points", fmt(s.avg_points, 1), s.best_points ? `best ${fmt(s.best_points)}` : "per answer")}
       ${tile("Rejected", fmt(s.rejects), s.turns ? `${fmt(s.rejects / s.turns, 2)} a turn` : "")}
+      ${tile("Hearts from XP", s.spares != null ? fmt(s.spares) : "-")}
+      ${tile("Chat", s.chats != null && s.games ? fmt(s.chats / s.games, 1) : "-", s.chats != null ? `lines a game, ${fmt(s.chats)} in all` : "")}
       ${p.show.typing ? tile("Typing", ty ? `${fmt(ty.wpm)}<small> wpm</small>` : "-", ty ? `${fmt(ty.cps, 1)} keys a second` : "not enough turns") : ""}
     </div>` : ""}
     <div class="two">

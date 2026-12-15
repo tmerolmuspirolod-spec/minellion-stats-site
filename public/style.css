@@ -99,7 +99,7 @@ input.wide { width: 100%; max-width: 420px; padding: 9px 12px; }
 .hero .big { margin-left: auto; text-align: right; }
 .hero .big .v { font-size: 44px; line-height: 1; }
 .hero .big .k { color: var(--dim); margin-top: 6px; }
-.tiles { display: grid; grid-template-columns: repeat(5, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
+.tiles { display: grid; grid-template-columns: repeat(6, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
 .tile { background: var(--panel); padding: 12px 14px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .tile .k { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; }
 .tile .v { font-size: 22px; margin-top: 2px; }
