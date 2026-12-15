@@ -3,6 +3,7 @@
 // polls the game's leaderboard, rooms and daily count. Home is never called from here, it only calls in.
 
 import { Room, type Seat } from "./room";
+import { counting, limits, overSize, overWrites, save, type Tally } from "./budget";
 export { Room };
 
 export interface Env {
@@ -108,6 +109,14 @@ async function seat(req: Request, env: Env) {
 	if (!/^[A-Z0-9]{3,8}$/.test(code) || !/^[A-Za-z0-9_-]{4,64}$/.test(id) || !/^[A-Za-z0-9_.~-]{4,256}$/.test(key)) return bad("not a seat");
 	const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM seats WHERE device = ? AND t > ?").bind(dev, Date.now() - 3600_000).first<number>("n");
 	if ((n ?? 0) >= 60) return bad("too many seats this hour", 429);
+	if (await overWrites(env.DB)) return bad("the site is full for today", 429);
+	// a room already open today goes on, a new one only while the day's rooms last
+	const midnight = new Date().setUTCHours(0, 0, 0, 0);
+	const known = await env.DB.prepare("SELECT 1 AS ok FROM seats WHERE code = ? AND t >= ? LIMIT 1").bind(code, midnight).first("ok");
+	if (!known) {
+		const rooms = await env.DB.prepare("SELECT COUNT(DISTINCT code) AS n FROM seats WHERE t >= ?").bind(midnight).first<number>("n");
+		if ((rooms ?? 0) >= limits().rooms) return bad("the site is full for today", 429);
+	}
 	await env.DB.prepare("INSERT INTO seats (device, code, t) VALUES (?, ?, ?)").bind(dev, code, Date.now()).run();
 	const room = env.ROOM.get(env.ROOM.idFromName(code));
 	const status = await room.seat({ code, id, key, device: dev } satisfies Seat);
@@ -488,7 +497,8 @@ async function global(env: Env, url: URL) {
 			 FROM games ORDER BY t DESC LIMIT 40`,
 		).all<{ winner: string | null }>()
 	).results.map((g) => (g.winner && hidden.has(g.winner.toLowerCase()) ? { ...g, winner: "Hidden" } : g));
-	return json({ days, now: last, peak, avg, series, hours, daily, lastDay, total, recent });
+	const lb = await env.DB.prepare("SELECT MAX(t) AS t FROM boards").first<number>("t");
+	return json({ days, now: last, peak, avg, series, hours, daily, lastDay, total, recent, lb });
 }
 
 // The game's public rooms right now.
@@ -502,8 +512,15 @@ async function live(env: Env) {
 
 // Home
 
+// what home pushes that adds rows, turned down past the day's writes or the size limit
+const GROWS = new Set(["snapshots", "games", "boards", "polls", "days", "replay"]);
+
 async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 	if (!isHome(req, env)) return bad("no", 401);
+	if (req.method === "POST" && GROWS.has(parts[0])) {
+		if (await overWrites(env.DB)) return bad("the day's writes are used up, try again tomorrow", 429);
+		if (parts[0] !== "polls" && parts[0] !== "days" && (await overSize(env.DB))) return bad("the database is full", 507);
+	}
 	const items = async <T>() => {
 		const b = await body(req);
 		return (Array.isArray(b?.items) ? b.items : []) as T[];
@@ -661,12 +678,44 @@ async function prune(env: Env) {
 		env.DB.prepare("DELETE FROM seats WHERE t < ?").bind(now - 7 * DAY),
 		env.DB.prepare("DELETE FROM boards WHERE t < ?").bind(now - 120 * DAY),
 	]);
+	// near the size limit: the oldest games and players not seen in two months go
+	if (await overSize(env.DB)) {
+		await env.DB.batch([
+			env.DB.prepare("DELETE FROM games WHERE id IN (SELECT id FROM games ORDER BY t LIMIT 2000)"),
+			env.DB.prepare("DELETE FROM snapshots WHERE t < ?").bind(now - 60 * DAY),
+			env.DB.prepare("DELETE FROM results WHERE t < ?").bind(now - 180 * DAY),
+		]);
+	}
 }
 
 const OFF_PAGE = `<!doctype html><meta charset="utf-8"><title>minellion stats</title><body style="margin:0;background:#0b0b0b;color:#858585;font:14px ui-monospace,monospace;display:grid;place-items:center;height:100vh">Off for now.</body>`;
 
 export default {
-	async fetch(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	async fetch(req: Request, raw: Env, ctx: ExecutionContext): Promise<Response> {
+		const tally: Tally = { rows: 0, size: 0 };
+		const env = { ...raw, DB: counting(raw.DB, tally) };
+		try {
+			return await handle(req, env, ctx);
+		} finally {
+			ctx.waitUntil(save(raw.DB, tally).catch((e) => console.error("budget", String(e))));
+		}
+	},
+
+	async scheduled(_c: ScheduledController, raw: Env, ctx: ExecutionContext) {
+		const tally: Tally = { rows: 0, size: 0 };
+		const env = { ...raw, DB: counting(raw.DB, tally) };
+		ctx.waitUntil(
+			(async () => {
+				if (!(await overWrites(env.DB))) await poll(env).catch((e) => console.error("poll", String(e)));
+				await prune(env).catch((e) => console.error("prune", String(e)));
+				await save(raw.DB, tally);
+			})().catch((e) => console.error("cron", String(e))),
+		);
+	},
+} satisfies ExportedHandler<Env>;
+
+async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+	{
 		const url = new URL(req.url);
 		const path = url.pathname;
 		const parts = path.split("/").filter(Boolean).map(decodeURIComponent);
@@ -710,10 +759,5 @@ export default {
 			console.error(path, String(e));
 			return bad("something went wrong", 500);
 		}
-	},
-
-	async scheduled(_c: ScheduledController, env: Env, ctx: ExecutionContext) {
-		ctx.waitUntil(poll(env).catch((e) => console.error("poll", String(e))));
-		ctx.waitUntil(prune(env).catch((e) => console.error("prune", String(e))));
-	},
-} satisfies ExportedHandler<Env>;
+	}
+}

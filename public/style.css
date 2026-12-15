@@ -46,7 +46,7 @@ h2 .lc { text-transform: none; letter-spacing: 0; }
 .head canvas { width: 100%; height: 100%; display: block; }
 
 /* the strip over the board */
-.strip { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); margin-bottom: 26px; }
+.strip { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 1px; background: var(--line); border: 1px solid var(--line); margin-bottom: 26px; }
 .strip > div { background: var(--panel); padding: 14px 18px; }
 .strip .k { color: var(--dim); font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }
 .strip .v { font-size: 26px; margin-top: 4px; }
