@@ -152,7 +152,12 @@ async function me(req: Request, env: Env) {
 	if (!dev) return json({ signedIn: false });
 	const names = (await env.DB.prepare("SELECT name FROM device_names WHERE device = ? ORDER BY seen DESC").bind(dev).all<{ name: string }>()).results;
 	const out = [];
-	for (const { name } of names) out.push({ name, ...(await profile(env, name)) });
+	for (const { name } of names) {
+		const skin =
+			(await env.DB.prepare("SELECT skin FROM players WHERE key = ?").bind(name.toLowerCase()).first<string>("skin")) ??
+			(await env.DB.prepare("SELECT skin FROM results WHERE name = ? COLLATE NOCASE AND skin IS NOT NULL ORDER BY t DESC LIMIT 1").bind(name).first<string>("skin"));
+		out.push({ name, skin, ...(await profile(env, name)) });
+	}
 	return json({ signedIn: true, names: out });
 }
 

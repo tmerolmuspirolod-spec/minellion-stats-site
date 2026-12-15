@@ -29,8 +29,9 @@ nav.top .brand span { color: var(--text); margin-left: 6px; }
 nav.top a.sec { padding: 0 14px; height: 52px; display: flex; align-items: center; color: var(--dim); border-bottom: 2px solid transparent; }
 nav.top a.sec:hover { color: var(--text); }
 nav.top a.sec.on { color: var(--text); border-bottom-color: var(--accent); }
-nav.top .find { margin-left: auto; }
-nav.top .find input { width: 220px; }
+nav.top .grow { flex: 1; }
+nav.top a[hidden] { display: none; }
+nav.top a.me .head { --s: 26px; }
 main { max-width: 1240px; margin: 0 auto; padding: 26px 24px 80px; }
 h1 { font-size: 30px; margin: 0; font-weight: normal; }
 h2 { font-size: 12px; margin: 34px 0 12px; color: var(--dim); font-weight: normal; text-transform: uppercase; letter-spacing: 1.5px; display: flex; align-items: center; gap: 12px; }
@@ -163,7 +164,6 @@ body.loading::before { content: ""; position: fixed; top: 0; left: 0; width: 30%
 @media (max-width: 760px) {
   nav.top { padding: 0 10px; overflow-x: auto; }
   nav.top .brand { margin-right: 8px; font-size: 16px; }
-  nav.top .find input { width: 120px; }
   main { padding: 16px 10px 60px; }
   .strip { grid-template-columns: repeat(2, 1fr); }
   .podium { grid-template-columns: 1fr; }
