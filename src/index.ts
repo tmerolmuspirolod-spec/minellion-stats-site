@@ -363,7 +363,7 @@ async function player(env: Env, name: string) {
 	const results = (
 		await env.DB.prepare(
 			`SELECT game, t, ranked, players, place, rating, delta, name, skin FROM results
-			 WHERE name = ? AND game NOT IN (SELECT r.game FROM results r WHERE lower(r.name) IN (SELECT value FROM json_each(?))) ORDER BY t`,
+			 WHERE name = ? COLLATE NOCASE AND game NOT IN (SELECT r.game FROM results r WHERE lower(r.name) IN (SELECT value FROM json_each(?))) ORDER BY t`,
 		)
 			.bind(name, JSON.stringify(await botList(env)))
 			.all<{ game: string; t: number; ranked: number; players: number; place: number; rating: number; delta: number; name: string; skin: string }>()
@@ -401,7 +401,12 @@ async function player(env: Env, name: string) {
 			.slice(-100)
 			.reverse()
 			.map((r) => ({ id: r.id, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta }));
-	for (const k of ["stats", "opponents", "typing"] as const) if (p.show[k] && home[k] != null) out[k] = home[k];
+	for (const k of ["stats", "typing"] as const) if (p.show[k] && home[k] != null) out[k] = home[k];
+	// head to head leaves out players who hid their page
+	if (p.show.opponents && Array.isArray(home.opponents)) {
+		const hidden = new Set(await hiddenList(env));
+		out.opponents = (home.opponents as { name: string }[]).filter((o) => !hidden.has(String(o.name).toLowerCase()));
+	}
 	return json(out);
 }
 
