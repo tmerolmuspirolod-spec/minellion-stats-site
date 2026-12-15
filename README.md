@@ -1,0 +1,57 @@
+# minellion-stats-site
+
+The site on https://merolmuspi.dev. Leaderboard, players, games and stats for minellion.io. It runs on Cloudflare as one Worker with a D1 database and a Durable Object per room.
+
+The userscript in [minellion-stats](../minellion-stats) sends the seat a player has in a game. A Room opens its own read only copy of that game's stream. Finished games go to `results`. The stream waits in `chunks` until home pulls it. Home pushes back games, player stats and older leaderboards.
+
+| Path | What |
+| --- | --- |
+| `src/index.ts` | The Worker: API, login, sync for home, the cron |
+| `src/room.ts` | A room: opens a seat's stream and follows it |
+| `public/` | The site |
+| `schema.sql` | The D1 tables |
+| `scripts/cf.sh` | Runs wrangler against the real account from `deploy.env` |
+| `scripts/db-pull.sh` | Copies the live database into the local one |
+| `scripts/client.sh` | Copies the userscript and zips the extension from the minellion-stats repo |
+
+## Test locally
+
+```
+npm install
+echo "SYNC_KEY=devkey" > .dev.vars
+npm run db:local
+npm run dev
+```
+
+The site is on http://localhost:8799. `npm run db:pull` fills the local database from the live one. Without it, open http://localhost:8799/cdn-cgi/handler/scheduled once for a leaderboard.
+
+To send real games to it, set the value `site` to `http://localhost:8799` in the userscript manager. Remove it to go back. For home, point `MINELLION_EDGE` at `http://localhost:8799` and `MINELLION_EDGE_KEY` at `devkey`.
+
+## Deploy
+
+Copy `deploy.env.example` to `deploy.env` with your account and database ids.
+
+```
+npm run deploy
+npm run db:remote
+```
+
+`db:remote` puts `schema.sql` on the real database. `SYNC_KEY` is a Worker secret, the same as `MINELLION_EDGE_KEY` at home: `scripts/cf.sh secret put SYNC_KEY`.
+
+`npm run off` takes the site down and `npm run on` brings it back. While off it still takes seats, polls and syncs with home.
+
+## API
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `POST /api/pair` | extension | A token for this install, 5 an hour per address |
+| `POST /api/seat` | extension | `{code, id, key}`, follows that room, 60 an hour per install |
+| `POST /api/login` | extension | A one time sign in link |
+| `GET /api/board` | site | Leaderboard, moves, playing now, news, taken off |
+| `GET /api/players?q=` | site | Search, part of a name is enough |
+| `GET /api/player/<name>` | site | A player, as they chose to show it |
+| `GET /api/game/<id>` | site | A game: places, rounds, turns |
+| `GET /api/global?days=` | site | Players online, by hour, daily puzzle, recent games |
+| `GET /api/live` | site | Public rooms right now |
+| `GET`, `POST /api/me` | site | Your names and what they show |
+| `/api/sync/*` | home | `chunks`, `ack`, `snapshots`, `games`, `boards`, `polls`, `days`, `meta`, `replay`, `profiles`, `status` |
