@@ -187,7 +187,7 @@ const tile = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div cla
 // Leaderboard
 
 async function showBoard() {
-  const [b, g] = await Promise.all([api("/api/board"), api("/api/global?days=1").catch(() => null)]);
+  const b = await api("/api/board");
   const moved = new Map(b.moves.map((m) => [m.name, m]));
   const playing = new Map(b.active.map((a) => [a.name, a]));
   const top = b.rows.slice(0, 3);
@@ -203,17 +203,10 @@ async function showBoard() {
       <div class="meta">${m ? `${up(m.change) || "±0"} today` : "&nbsp;"}</div>
     </a>`;
   };
-  const now = g?.now;
   view.innerHTML = `
-    ${strip([
-      ["Playing now", fmt(now?.online), now ? `${fmt(now.playing)} public rooms in a game` : ""],
-      ["Peak today", fmt(g?.peak?.online), g?.peak ? `at ${hm(g.peak.t)}` : ""],
-      ["Playing ranked now", fmt(b.active.length), "from the top 100"],
-      ["Leaderboard", b.t ? ago(b.t) : "-", "updates every 5 min"],
-    ])}
     ${b.rows.length ? `<div class="podium">${[top[1], top[0], top[2]].map(step).join("")}</div>` : `<div class="empty">No leaderboard yet.</div>`}
     <h2>Leaderboard</h2>
-    <div class="tools"><input id="flt" placeholder="Filter" autocomplete="off" spellcheck="false"><span class="note"><i class="dot"></i> has a page here · changes are over 24 h</span></div>
+    <div class="tools"><input id="flt" placeholder="Filter" autocomplete="off" spellcheck="false"><span class="note"><i class="dot"></i> has a page here · changes are over 24 h${b.t ? ` · updated ${ago(b.t)}` : ""}</span></div>
     <div id="lb"></div>
     <div class="two">
       <div><h2>Moves</h2><div id="moves"></div></div>
