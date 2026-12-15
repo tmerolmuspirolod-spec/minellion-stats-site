@@ -100,7 +100,7 @@ function table(el, rows, cols, o = {}) {
     el.innerHTML = rows.length
       ? `<div class="board scroll"><table>
         <thead><tr>${cols.map((x) => `<th data-k="${x.k}" class="${x.n ? "n" : ""} ${x.cls ?? ""} ${x.k === st.k ? (st.desc ? "down" : "up") : ""}">${x.label}</th>`).join("")}</tr></thead>
-        <tbody>${part.map((r) => { const h = o.href && o.href(r); return `<tr${h ? ` data-href="${esc(h)}"` : ' class="plain"'}>${cols.map((x) => `<td class="${x.n ? "n" : ""} ${x.cls ?? ""}">${x.html ? x.html(r) : esc(r[x.k] ?? "")}</td>`).join("")}</tr>`; }).join("")}</tbody>
+        <tbody>${part.map((r) => { const h = o.href && o.href(r); const rc = o.rowCls ? o.rowCls(r) : ""; return `<tr${h ? ` data-href="${esc(h)}"` : ""} class="${h ? "" : "plain"} ${rc}">${cols.map((x) => `<td class="${x.n ? "n" : ""} ${x.cls ?? ""}">${x.html ? x.html(r) : esc(r[x.k] ?? "")}</td>`).join("")}</tr>`; }).join("")}</tbody>
       </table></div>${list.length > shown ? `<button class="more">Show all ${fmt(list.length)}</button>` : ""}`
       : `<div class="empty">${o.empty ?? "Nothing yet."}</div>`;
     el.querySelectorAll("th").forEach((th) =>
@@ -223,13 +223,13 @@ async function showBoard() {
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${r.tracked ? '<i class="dot"></i>' : ""}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${star(r.name)}${r.tracked ? '<i class="dot"></i>' : ""}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
     { k: "rate", label: "Win rate", n: true, v: (r) => (r.games ? r.wins / r.games : 0), html: (r) => `${pct(r.wins, r.games)}<span class="bar hide-s"><i style="width:${r.games ? (100 * r.wins) / r.games : 0}%"></i></span>` },
     { k: "change", label: "24 h", n: true, v: (r) => moved.get(r.name)?.change ?? null, html: (r) => { const m = moved.get(r.name); return m ? `${up(m.change)} <span class="dim">${m.played} ${m.played === 1 ? "game" : "games"}</span>` : ""; } },
-  ], { name: "lb", sort: "place", desc: false, href: (r) => plink(r.name), empty: "No leaderboard yet." });
+  ], { name: "lb", sort: "place", desc: false, href: (r) => plink(r.name), rowCls: (r) => (isStar(r.name) ? "starred" : ""), empty: "No leaderboard yet." });
   $("#flt").addEventListener("input", (e) => {
     const q = e.target.value.trim().toLowerCase();
     lb.set(b.rows.filter((r) => !q || r.name.toLowerCase().includes(q)));
@@ -261,40 +261,82 @@ async function showBoard() {
 
 // Players
 
+// Stars: players you follow, kept in this browser
+const STARS = "stars";
+const starred = () => { try { return new Set(JSON.parse(localStorage.getItem(STARS) || "[]")); } catch { return new Set(); } };
+const isStar = (name) => starred().has(String(name).toLowerCase());
+const star = (name) => `<button class="star${isStar(name) ? " on" : ""}" data-star="${esc(name)}" title="Star"><i class="pstar"></i></button>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button[data-star]");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const s = starred(), k = b.dataset.star.toLowerCase();
+  s.has(k) ? s.delete(k) : s.add(k);
+  try { localStorage.setItem(STARS, JSON.stringify([...s])); } catch {}
+  for (const x of document.querySelectorAll("button[data-star]")) if (x.dataset.star.toLowerCase() === k) x.classList.toggle("on", s.has(k));
+  document.dispatchEvent(new CustomEvent("stars"));
+}, true);
+
+// Players
+
+const PSORT = {
+  games: ["Games", (a, b) => b.games - a.games],
+  wins: ["Wins", (a, b) => b.wins - a.wins],
+  rate: ["Win rate", (a, b) => b.wins / (b.games || 1) - a.wins / (a.games || 1) || b.games - a.games],
+  rating: ["Rating", (a, b) => (b.rating ?? -1) - (a.rating ?? -1)],
+  last: ["Last seen", (a, b) => (b.last || 0) - (a.last || 0)],
+  name: ["Name", (a, b) => a.name.localeCompare(b.name)],
+};
+let psort = "games", onlyStars = false;
 async function showPlayers() {
   const q0 = new URLSearchParams(location.search).get("q") ?? "";
   view.innerHTML = `<h1 class="px sh">Players</h1>
-    <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search, part of a name is enough" value="${esc(q0)}" autocomplete="off" spellcheck="false"><span class="note" id="pn"></span></div>
-    <div id="pl"></div>`;
-  const cols = [
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
-    { k: "rating", label: "Rating", n: true, html: (r) => (r.rating != null ? `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` : "") },
-    { k: "games", label: "Games", n: true },
-    { k: "wins", label: "Wins", n: true, cls: "hide-s" },
-    { k: "rate", label: "Win rate", n: true, v: (r) => (r.games ? r.wins / r.games : 0), html: (r) => pct(r.wins, r.games) },
-    { k: "ranked", label: "Ranked", n: true, cls: "hide-s" },
-    { k: "last", label: "Last seen", n: true, html: (r) => `<span class="dim">${ago(r.last)}</span>` },
-  ];
-  let t, n = 0;
-  const load = async (q) => {
+    <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search, part of a name is enough" value="${esc(q0)}" autocomplete="off" spellcheck="false">
+      <select id="psort">${Object.entries(PSORT).map(([k, [l]]) => `<option value="${k}" ${k === psort ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><span class="note" id="pn"></span></div>
+    <div class="pgrid" id="pl"></div><div id="pmore"></div>`;
+  let list = [], total = 0, q = q0, shown = 120, t, n = 0;
+  const draw = () => {
+    const s = starred();
+    const rows = list.filter((p) => !onlyStars || s.has(p.name.toLowerCase())).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
+    $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : `${fmt(total)} players`;
+    $("#pl").innerHTML = rows.slice(0, shown).map((p) => `<a class="pcard${s.has(p.name.toLowerCase()) ? " starred" : ""}" href="${plink(p.name)}">
+      ${head(p.skin, 44)}
+      <div class="grow"><div class="name">${esc(p.name)}</div>
+        <div class="dim">${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}</div>
+        <div class="dim">${p.last ? `last seen ${ago(p.last)}` : "&nbsp;"}</div></div>
+      <div class="side">${star(p.name)}${p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : ""}</div></a>`).join("")
+      || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : "No one by that name."}</div>`;
+    $("#pmore").innerHTML = rows.length > shown ? `<button class="more">Show all ${fmt(rows.length)}</button>` : "";
+    $(".more", $("#pmore"))?.addEventListener("click", () => { shown = Infinity; draw(); });
+  };
+  const load = async () => {
     const mine = ++n;
-    const v = await api(`/api/players${q ? `?q=${encodeURIComponent(q)}` : ""}`);
+    // starred players come along even when they are not in the first 200
+    const names = [...starred()].join(",");
+    const v = await api(`/api/players?${new URLSearchParams({ ...(q ? { q } : {}), ...(names ? { names } : {}) })}`);
     if (mine !== n) return;
-    $("#pn").textContent = q ? `${fmt(v.rows.length)} found` : `${fmt(v.total)} players, most games first`;
-    sorts.delete("players");
-    table($("#pl"), v.rows, cols, { name: "players", sort: q ? null : "games", href: (r) => plink(r.name), page: 100, empty: "No one by that name." });
+    list = v.rows;
+    total = v.total;
+    draw();
   };
   $("#pq").addEventListener("input", (e) => {
     clearTimeout(t);
-    const q = e.target.value.trim();
+    q = e.target.value.trim();
     t = setTimeout(() => {
       history.replaceState(null, "", q ? `/players?q=${encodeURIComponent(q)}` : "/players");
-      load(q).catch(fail);
+      load().catch(fail);
     }, 220);
   });
+  $("#psort").addEventListener("change", (e) => { psort = e.target.value; draw(); });
+  $("#pstars").addEventListener("click", () => { onlyStars = !onlyStars; $("#pstars").classList.toggle("on", onlyStars); draw(); });
+  onStars = () => { if ($("#pl")) draw(); };
   $("#pq").focus();
-  await load(q0);
+  await load();
 }
+let onStars = null;
+document.addEventListener("stars", () => onStars?.());
 
 // Player
 
@@ -317,7 +359,7 @@ async function showPlayer(name) {
     <div class="hero">
       ${head(p.skin, 88)}
       <div>
-        <h1 class="px sh">${esc(p.name)}</h1>
+        <h1 class="px sh">${esc(p.name)} ${star(p.name)}</h1>
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${s?.last ? `<span>last seen ${ago(s.last)}</span>` : ""}
@@ -573,13 +615,6 @@ document.addEventListener("click", (e) => {
   }
   const tr = e.target.closest("tr[data-href]");
   if (tr) go(tr.dataset.href);
-});
-$("#find").addEventListener("submit", (e) => {
-  e.preventDefault();
-  const n = $("#find-name").value.trim();
-  $("#find-name").value = "";
-  $("#find-name").blur();
-  go(n ? `/players?q=${encodeURIComponent(n)}` : "/players");
 });
 window.addEventListener("popstate", route);
 route();
