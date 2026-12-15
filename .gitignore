@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.dev.vars
+# copied from the minellion-stats repo by npm run client
+public/minellion-stats.user.js
+public/minellion-stats-ext.zip
+deploy.env
+wrangler.deploy.jsonc

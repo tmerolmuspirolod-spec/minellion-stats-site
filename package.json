@@ -1,0 +1,28 @@
+{
+  "name": "minellion-stats-site",
+  "version": "1.0.0",
+  "description": "The public minellion stats site on Cloudflare",
+  "scripts": {
+    "client": "scripts/client.sh",
+    "dev": "npm run client && wrangler dev --port 8799 --test-scheduled",
+    "check": "tsc -p .",
+    "db:local": "wrangler d1 execute stats --local --file schema.sql",
+    "db:pull": "scripts/db-pull.sh",
+    "db:remote": "scripts/cf.sh d1 execute stats --remote --file schema.sql",
+    "deploy": "npm run check && npm run client && scripts/cf.sh deploy",
+    "off": "scripts/cf.sh d1 execute stats --remote --command \"INSERT INTO meta (k, v) VALUES ('off', '1') ON CONFLICT (k) DO UPDATE SET v = '1'\"",
+    "on": "scripts/cf.sh d1 execute stats --remote --command \"INSERT INTO meta (k, v) VALUES ('off', '0') ON CONFLICT (k) DO UPDATE SET v = '0'\""
+  },
+  "type": "commonjs",
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261214.1",
+    "typescript": "^7.0.2",
+    "wrangler": "^4.173.1"
+  },
+  "allowScripts": {
+    "workerd@1.20261208.1": true,
+    "esbuild@0.28.2": true
+  },
+  "private": true,
+  "license": "UNLICENSED"
+}
