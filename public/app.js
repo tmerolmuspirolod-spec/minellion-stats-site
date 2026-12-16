@@ -187,7 +187,9 @@ const tile = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div cla
 // Leaderboard
 
 async function showBoard() {
+  const n = routeN;
   const b = await api("/api/board");
+  if (n !== routeN) return;
   const moved = new Map(b.moves.map((m) => [m.name, m]));
   const playing = new Map(b.active.map((a) => [a.name, a]));
   const top = b.rows.slice(0, 3);
@@ -469,7 +471,9 @@ async function showGame(id) {
 
 async function showGlobal() {
   const days = +(new URLSearchParams(location.search).get("days") ?? 1) || 1;
+  const n = routeN;
   const [g, live] = await Promise.all([api(`/api/global?days=${days}`), api("/api/live").catch(() => null)]);
+  if (n !== routeN) return;
   const span = days === 1 ? "today" : `in ${days} days`;
   const tz = -new Date().getTimezoneOffset() / 60;
   const hours = Array.from({ length: 24 }, (_, h) => {
@@ -617,7 +621,12 @@ function showGet() {
 
 // Routing
 
+// Bumped on every page change, so an answer for a page left meanwhile is dropped.
+let routeN = 0;
+let shownAt = Date.now();
 function route() {
+  routeN++;
+  shownAt = Date.now();
   const path = decodeURIComponent(location.pathname);
   let nav = "";
   document.title = "minellion stats";
@@ -665,6 +674,30 @@ async function meIcon() {
   me.hidden = !m?.signedIn;
   get.hidden = !!m?.signedIn;
 }
+
+// The leaderboard and Global fetch again every minute while open and in view, keeping the
+// scroll, the filter and the sorting. A tab coming back into view catches up at once.
+async function refresh() {
+  const page = { "/": showBoard, "/global": showGlobal }[location.pathname];
+  if (!page || document.hidden || Date.now() - shownAt < 60_000) return;
+  const n = routeN;
+  shownAt = Date.now();
+  const y = window.scrollY, q = $("#flt")?.value ?? "";
+  routeN++;
+  try {
+    await page();
+  } catch {
+    return;
+  }
+  if (routeN !== n + 1) return;
+  if (q && $("#flt")) {
+    $("#flt").value = q;
+    $("#flt").dispatchEvent(new Event("input"));
+  }
+  window.scrollTo(0, y);
+}
+setInterval(refresh, 15_000);
+document.addEventListener("visibilitychange", refresh);
 
 window.addEventListener("popstate", route);
 route();
