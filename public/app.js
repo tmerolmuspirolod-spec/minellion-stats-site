@@ -600,12 +600,12 @@ function showGet() {
     <h2>Userscript</h2>
     <ol class="steps">
       <li><div>Install <a class="acc" href="https://violentmonkey.github.io/" rel="noreferrer">Violentmonkey</a> or Tampermonkey in your browser.</div></li>
-      <li><div>Open <a class="acc dl" href="/minellion-stats.user.js">minellion-stats.user.js</a> and press Install. It updates itself.</div></li>
+      <li><div>Open <a class="acc" href="/minellion-stats.user.js">minellion-stats.user.js</a> and press Install. It updates itself.</div></li>
     </ol>
     <div class="or">or</div>
     <h2>Chrome extension</h2>
     <ol class="steps">
-      <li><div>Download <a class="acc dl" href="/minellion-stats-ext.zip">minellion-stats-ext.zip</a> and unzip it.</div></li>
+      <li><div>Download <a class="acc" href="/minellion-stats-ext.zip">minellion-stats-ext.zip</a> and unzip it.</div></li>
       <li><div>Open <code>chrome://extensions</code> and turn on Developer mode.</div></li>
       <li><div>Press Load unpacked and pick the unzipped folder.</div></li>
     </ol>
