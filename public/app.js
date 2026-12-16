@@ -206,7 +206,7 @@ async function showBoard() {
   view.innerHTML = `
     ${b.rows.length ? `<div class="podium">${[top[1], top[0], top[2]].map(step).join("")}</div>` : `<div class="empty">No leaderboard yet.</div>`}
     <h2>Leaderboard</h2>
-    <div class="tools"><input id="flt" placeholder="Filter" autocomplete="off" spellcheck="false"><span class="note"><i class="dot"></i> has a page here · changes are over 24 h${b.t ? ` · updated ${ago(b.t)}` : ""}</span></div>
+    <div class="tools"><input id="flt" placeholder="Filter" autocomplete="off" spellcheck="false"><span class="note">changes are over 24 h${b.t ? ` · updated ${ago(b.t)}` : ""}</span></div>
     <div id="lb"></div>
     <div class="two">
       <div><h2>Moves</h2><div id="moves"></div></div>
@@ -216,7 +216,7 @@ async function showBoard() {
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${star(r.name)}${r.tracked ? '<i class="dot"></i>' : ""}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${star(r.name)}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },

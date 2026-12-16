@@ -79,7 +79,6 @@ tbody tr[data-href]:hover td { background: var(--panel2); }
 tbody tr[data-href]:hover .nm { color: var(--accent); }
 .who { display: inline-flex; align-items: center; gap: 10px; vertical-align: middle; }
 .live { font-size: 10px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); border: 1px solid #2b6b2b; padding: 1px 5px; margin-left: 10px; vertical-align: middle; }
-.dot { width: 6px; height: 6px; background: var(--accent); display: inline-block; margin-left: 8px; vertical-align: middle; }
 td.pl { width: 54px; font-size: 15px; }
 .mv { font-size: 11px; margin-left: 6px; }
 .board { background: var(--panel); border: 1px solid var(--line); }
