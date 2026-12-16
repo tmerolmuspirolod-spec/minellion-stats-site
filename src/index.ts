@@ -287,12 +287,9 @@ async function board(env: Env) {
 	const then = base && base.t !== latest?.t ? (JSON.parse(base.rows) as BoardRow[]).filter(keep) : [];
 	const thenBy = new Map(then.map((r) => [r.name.toLowerCase(), r]));
 	const nowBy = new Set(now.map((r) => r.name.toLowerCase()));
-	// a page here: they send their games with the userscript or the extension
-	const keys = (await env.DB.prepare("SELECT DISTINCT lower(name) AS key FROM device_names WHERE lower(name) IN (SELECT value FROM json_each(?))").bind(JSON.stringify([...nowBy])).all<{ key: string }>()).results;
-	const tracked = new Set(keys.map((k) => k.key));
 	const rows = now.map((r) => {
 		const p = thenBy.get(r.name.toLowerCase());
-		return { ...r, was: p ? { place: p.place, rating: p.rating, games: p.games, wins: p.wins } : null, tracked: tracked.has(r.name.toLowerCase()) };
+		return { ...r, was: p ? { place: p.place, rating: p.rating, games: p.games, wins: p.wins } : null };
 	});
 	const moves = rows
 		.filter((r) => r.was && r.was.games !== r.games)
