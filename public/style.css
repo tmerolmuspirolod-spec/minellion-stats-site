@@ -206,3 +206,5 @@ tbody tr.starred[data-href]:hover td { background: #262010; }
 .pcard .side { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 #pmore { margin-top: 8px; } #pmore button.more { border-top: 1px solid var(--line); }
 .or { margin: 26px 0 -14px; color: var(--accent); font-size: 12px; text-transform: uppercase; letter-spacing: 1.5px; }
+a.dl { text-decoration: underline; text-underline-offset: 3px; }
+a.dl:hover { color: var(--text); }
