@@ -282,6 +282,15 @@ const PSORT = {
   name: ["Name", (a, b) => a.name.localeCompare(b.name)],
 };
 let psort = "games", onlyStars = false;
+function pcard(p) {
+  return `<a class="pcard${isStar(p.name) ? " starred" : ""}" href="${plink(p.name)}">
+      ${head(p.skin, 44)}
+      <div class="grow"><div class="name">${esc(p.name)}</div>
+        <div class="dim">${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}</div>
+        <div class="dim">${p.last ? `last seen ${ago(p.last)}` : "&nbsp;"}</div></div>
+      <div class="side">${star(p.name)}${p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : ""}</div></a>`;
+}
+
 async function showPlayers() {
   const q0 = new URLSearchParams(location.search).get("q") ?? "";
   view.innerHTML = `<h1 class="px sh">Players</h1>
@@ -294,12 +303,7 @@ async function showPlayers() {
     const s = starred();
     const rows = list.filter((p) => !onlyStars || s.has(p.name.toLowerCase())).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
     $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : `${fmt(total)} players`;
-    $("#pl").innerHTML = rows.slice(0, shown).map((p) => `<a class="pcard${s.has(p.name.toLowerCase()) ? " starred" : ""}" href="${plink(p.name)}">
-      ${head(p.skin, 44)}
-      <div class="grow"><div class="name">${esc(p.name)}</div>
-        <div class="dim">${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}</div>
-        <div class="dim">${p.last ? `last seen ${ago(p.last)}` : "&nbsp;"}</div></div>
-      <div class="side">${star(p.name)}${p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : ""}</div></a>`).join("")
+    $("#pl").innerHTML = rows.slice(0, shown).map(pcard).join("")
       || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : "No one by that name."}</div>`;
     $("#pmore").innerHTML = rows.length > shown ? `<button class="more">Show all ${fmt(rows.length)}</button>` : "";
     $(".more", $("#pmore"))?.addEventListener("click", () => { shown = Infinity; draw(); });
@@ -346,6 +350,7 @@ async function showPlayer(name) {
   const last = r.at(-1);
   const now = p.board && (!last || (p.board_t ?? 0) >= last.t) ? p.board.rating : last?.rating;
   const best = r.length ? Math.max(...r.map((x) => x.rating)) : null;
+  const seen = r.filter((x) => !x.board).length;
   const s = p.stats;
   const ty = p.typing;
   view.innerHTML = `
@@ -360,7 +365,7 @@ async function showPlayer(name) {
       </div>
       <div class="big"><div class="v px sh ${tier(now)}">${fmt(now)}</div><div class="k">${best != null && best > now ? `best ${fmt(best)}` : "rating"}</div></div>
     </div>
-    ${p.show.rating ? `<h2>Rating</h2>${r.length > 1 ? `<div class="chart" id="chart"></div>` : `<div class="empty">The graph starts after two ranked games.</div>`}` : ""}
+    ${p.show.rating ? `<h2>Rating</h2>${r.length > 1 ? `<div class="chart" id="chart"></div>` : `<div class="empty">The graph starts after two ranked games or two leaderboards.</div>`}` : ""}
     ${s ? `<h2>Stats</h2><div class="tiles">
       ${tile("Games", fmt(s.games), s.ranked ? `${fmt(s.ranked)} ranked` : "")}
       ${tile("Wins", fmt(s.wins), pct(s.wins, s.games))}
@@ -385,9 +390,9 @@ async function showPlayer(name) {
       const pts = (range ? r.slice(-range) : r).map((x) => ({ ...x, v: x.rating }));
       chart($("#chart"), pts, {
         id: "r",
-        head: `<span class="dim">${pts.length} ranked games</span><div class="ranges">${[[50, "Last 50"], [0, "All"]].map(([n, l]) => `<button data-r="${n}" class="${n === range ? "on" : ""}">${l}</button>`).join("")}</div>`,
+        head: `<span class="dim">${seen ? `${fmt(seen)} ranked ${seen === 1 ? "game" : "games"} seen here` : "from the leaderboard"}</span><div class="ranges">${[[50, "Last 50"], [0, "All"]].map(([n, l]) => `<button data-r="${n}" class="${n === range ? "on" : ""}">${l}</button>`).join("")}</div>`,
         bind: (el) => el.querySelectorAll(".ranges button").forEach((b) => b.addEventListener("click", () => { range = +b.dataset.r; draw(); })),
-        tip: (x) => `<span class="px acc">${fmt(x.rating)}</span> ${up(x.delta)}<br><span class="dim">${when(x.t)}${x.place ? ` · place ${x.place}` : ""}</span>`,
+        tip: (x) => `<span class="px acc">${fmt(x.rating)}</span> ${up(x.delta)}<br><span class="dim">${when(x.t)}${x.board ? ` · leaderboard${x.games ? `, ${x.games} ${x.games === 1 ? "game" : "games"}` : ""}` : x.place ? ` · place ${x.place}` : ""}</span>`,
         click: (x) => x.id && glink(x.id),
       });
     };
@@ -525,21 +530,38 @@ async function showMe() {
   const expired = new URLSearchParams(location.search).has("expired");
   if (!m.signedIn) {
     view.innerHTML = `<div class="prose"><h1 class="px sh">Me</h1>
-      ${expired ? `<p class="bad">That link was used or ran out. Get a new one from the extension.</p>` : ""}
-      <p>Open the extension and press Settings to sign in.</p>
-      <p class="dim">No extension? <a class="acc" href="/get">Get it</a></p></div>`;
+      ${expired ? `<p class="bad">That link was used or ran out. Get a new one with Settings.</p>` : ""}
+      <h2>Sign in</h2>${SIGN_IN}</div>`;
     return;
   }
+  const sent = m.sent.week ? `This browser sent ${fmt(m.sent.week)} ${m.sent.week === 1 ? "game" : "games"} this week, the last ${ago(m.sent.last)}.` : "This browser sent no games this week.";
   view.innerHTML = `<div class="tools"><h1 class="px sh">Me</h1><button id="out" style="margin-left:auto">Sign out</button></div>
-    ${m.names.length ? m.names.map((n, i) => `<div class="card" data-i="${i}">
-      <div class="row"><a class="px sh" style="font-size:18px" href="${plink(n.name)}">${esc(n.name)}</a><span class="dim" style="margin-left:auto" data-saved></span></div>
-      <label class="tog" style="margin-top:12px"><input type="checkbox" data-hidden ${n.hidden ? "checked" : ""}> Hide my page</label>
-      <div class="row" style="margin-top:6px;gap:22px;flex-wrap:wrap">${SHOW.map(([k, l]) => `<label class="tog"><input type="checkbox" data-k="${k}" ${n.show[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-    </div>`).join("") : `<div class="empty">Play a game with the extension on and your name shows up here.</div>`}`;
+    <p class="dim" style="margin:-4px 0 16px">${sent}</p>
+    ${m.names.length ? m.names.map((n, i) => {
+      const p = n.player, b = n.board;
+      return `<div class="card me" data-i="${i}">
+      <div class="row">${head(n.skin, 48)}
+        <div class="grow"><a class="px sh" style="font-size:18px" href="${plink(n.name)}">${esc(n.name)}</a>
+          <div class="dim">${p ? `${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}${p.last ? ` · last seen ${ago(p.last)}` : ""}` : "No games yet"}</div></div>
+        ${b ? `<div class="side"><span class="px ${tier(b.rating)}" style="font-size:22px">${fmt(b.rating)}</span><span class="dim">#${b.place} on the leaderboard</span></div>`
+          : p?.rating != null ? `<div class="side"><span class="px ${tier(p.rating)}" style="font-size:22px">${fmt(p.rating)}</span></div>` : ""}
+      </div>
+      <div class="opts">
+        <label class="tog"><input type="checkbox" data-hidden ${n.hidden ? "checked" : ""}> Hide my page</label>
+        <div class="row shows">${SHOW.map(([k, l]) => `<label class="tog"><input type="checkbox" data-k="${k}" ${n.show[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
+        <div class="row"><span class="dim" data-saved></span><a class="acc" style="margin-left:auto" href="${plink(n.name)}">Open my page</a></div>
+      </div>
+    </div>`;
+    }).join("") : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
+    <h2>Starred</h2><div class="pgrid" id="mst"></div>`;
   $("#out").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); route(); meIcon(); });
   view.querySelectorAll(".card").forEach((card) => {
     const n = m.names[+card.dataset.i];
+    const shows = card.querySelector(".shows");
+    const dim = () => shows.classList.toggle("off", card.querySelector("[data-hidden]").checked);
+    dim();
     card.addEventListener("change", async () => {
+      dim();
       const show = Object.fromEntries([...card.querySelectorAll("[data-k]")].map((c) => [c.dataset.k, c.checked]));
       const hidden = card.querySelector("[data-hidden]").checked;
       const saved = card.querySelector("[data-saved]");
@@ -553,9 +575,23 @@ async function showMe() {
       }
     });
   });
+  const s = starred();
+  if (!s.size) {
+    $("#mst").innerHTML = `<div class="empty" style="grid-column:1/-1">Press the star on a player to keep them here.</div>`;
+    return;
+  }
+  const v = await api(`/api/players?${new URLSearchParams({ names: [...s].join(",") })}`);
+  $("#mst").innerHTML = v.rows.filter((p) => s.has(p.name.toLowerCase())).map(pcard).join("");
 }
 
 // Get it
+
+const SIGN_IN = `<ol class="steps">
+      <li><div>Install the userscript or the extension, see <a class="acc" href="/get">Get it</a>.</div></li>
+      <li><div>Play a game on <a class="acc" href="https://minellion.io" rel="noreferrer">minellion.io</a> with it on. That ties your name to this browser.</div></li>
+      <li><div>Userscript: on minellion.io open the Violentmonkey or Tampermonkey menu and press Settings. Extension: press its icon, then Settings.</div></li>
+      <li><div>A sign in link opens here. It works once.</div></li>
+    </ol>`;
 
 function showGet() {
   view.innerHTML = `<div class="prose">
@@ -571,6 +607,9 @@ function showGet() {
       <li><div>Open <code>chrome://extensions</code> and turn on Developer mode.</div></li>
       <li><div>Press Load unpacked and pick the unzipped folder.</div></li>
     </ol>
+    <h2>Sign in</h2>
+    ${SIGN_IN.replace(/<li><div>Install the userscript.*?<\/li>\s*/s, "")}
+    <p class="dim">Signed in you can hide your page or parts of it.</p>
   </div>`;
 }
 
