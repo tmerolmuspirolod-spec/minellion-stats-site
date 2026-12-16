@@ -360,7 +360,7 @@ async function showPlayer(name) {
         <h1 class="px sh">${esc(p.name)} ${star(p.name)}</h1>
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
-          ${s?.last ? `<span>last seen ${ago(s.last)}</span>` : ""}
+          ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
         </div>
       </div>
       <div class="big"><div class="v px sh ${tier(now)}">${fmt(now)}</div><div class="k">${best != null && best > now ? `best ${fmt(best)}` : "rating"}</div></div>
