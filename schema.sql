@@ -162,3 +162,16 @@ CREATE TABLE IF NOT EXISTS lb_names (
     bar REAL
 );
 CREATE INDEX IF NOT EXISTS lb_names_left ON lb_names (left_t);
+
+-- Each player's leaderboard rating where it changed, written as the leaderboards come in, so a
+-- player page reads these instead of every leaderboard. prev_t is the last leaderboard they were
+-- on before this one.
+CREATE TABLE IF NOT EXISTS board_points (
+    key TEXT NOT NULL,
+    t INTEGER NOT NULL,
+    prev_t INTEGER,
+    rating REAL,
+    games INTEGER,
+    place INTEGER,
+    PRIMARY KEY (key, t)
+);
