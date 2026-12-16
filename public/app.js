@@ -294,7 +294,7 @@ function pcard(p) {
 async function showPlayers() {
   const q0 = new URLSearchParams(location.search).get("q") ?? "";
   view.innerHTML = `<h1 class="px sh">Players</h1>
-    <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search, part of a name is enough" value="${esc(q0)}" autocomplete="off" spellcheck="false">
+    <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search" value="${esc(q0)}" autocomplete="off" spellcheck="false">
       <select id="psort">${Object.entries(PSORT).map(([k, [l]]) => `<option value="${k}" ${k === psort ? "selected" : ""}>${l}</option>`).join("")}</select>
       <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><span class="note" id="pn"></span></div>
     <div class="pgrid" id="pl"></div><div id="pmore"></div>`;
@@ -589,18 +589,20 @@ async function showMe() {
 const SIGN_IN = `<ol class="steps">
       <li><div>Install the userscript or the extension, see <a class="acc" href="/get">Get it</a>.</div></li>
       <li><div>Play a game on <a class="acc" href="https://minellion.io" rel="noreferrer">minellion.io</a> with it on. That ties your name to this browser.</div></li>
-      <li><div>Userscript: on minellion.io open the Violentmonkey or Tampermonkey menu and press Settings. Extension: press its icon, then Settings.</div></li>
+      <li><div>Userscript: on minellion.io open the Violentmonkey or Tampermonkey menu and press Settings.<br>Extension: press its icon, then Settings.</div></li>
       <li><div>A sign in link opens here. It works once.</div></li>
     </ol>`;
 
 function showGet() {
   view.innerHTML = `<div class="prose">
     <h1 class="px sh">Get it</h1>
+    <p>Install one of the two, the userscript or the Chrome extension. Not both.</p>
     <h2>Userscript</h2>
     <ol class="steps">
       <li><div>Install <a class="acc" href="https://violentmonkey.github.io/" rel="noreferrer">Violentmonkey</a> or Tampermonkey in your browser.</div></li>
       <li><div>Open <a class="acc" href="/minellion-stats.user.js">minellion-stats.user.js</a> and press Install. It updates itself.</div></li>
     </ol>
+    <div class="or">or</div>
     <h2>Chrome extension</h2>
     <ol class="steps">
       <li><div>Download <a class="acc" href="/minellion-stats-ext.zip">minellion-stats-ext.zip</a> and unzip it.</div></li>
