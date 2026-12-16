@@ -6,4 +6,5 @@ public/minellion-stats.user.js
 public/minellion-stats-ext.zip
 deploy.env
 wrangler.deploy.jsonc
+minellion.db
 src/limits.ts
