@@ -447,13 +447,18 @@ async function player(env: Env, name: string) {
 		show: p.show,
 		computed: snap?.t ?? null,
 	};
-	if (p.show.rating) {
-		const games = merge(
-			results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
-			((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
-		).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
-		out.ratings = [...games, ...(await boardPoints(env, key, games))].sort((a, b) => a.t - b.t);
-	}
+	const ranked = merge(
+		results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
+		((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
+	).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
+	const fromBoard = await boardPoints(env, key, ranked);
+	if (p.show.rating) out.ratings = [...ranked, ...fromBoard].sort((a, b) => a.t - b.t);
+	// last seen: a game here, or the leaderboard showing them play
+	out.seen = Math.max(
+		Number((home.stats as { last?: number } | undefined)?.last ?? 0),
+		last?.t ?? 0,
+		...fromBoard.filter((x) => x.games).map((x) => x.t),
+	) || null;
 	if (p.show.games)
 		out.games = merge(
 			results.map((r) => ({ id: r.game, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta })),
