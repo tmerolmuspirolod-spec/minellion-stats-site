@@ -20,7 +20,11 @@ const TRIES = 3;
 export type Seat = { code: string; id: string; key: string; device: string };
 
 type Player = { id: string; name?: string; here?: boolean; place?: number; rating?: number; delta?: number; provisional?: boolean; skin?: string; helmet?: string };
-type State = { code?: string; phase?: string; ranked?: boolean; winnerId?: string | null; players?: Player[] };
+type State = { code?: string; phase?: string; ranked?: boolean; winnerId?: string | null; players?: Player[]; holderId?: string | null; typing?: string };
+
+// turns in a row the seat's own player typed nothing in. This stream keeps them "here" in the
+// room after they closed the game, so the game deals them in again and again: stop instead
+const AWAY_TURNS = 2;
 
 export class Room extends DurableObject<Env> {
 	private live = false;
@@ -36,6 +40,9 @@ export class Room extends DurableObject<Env> {
 	private phase = "";
 	private game?: { key: string; done: boolean };
 	private named = new Set<string>();
+	private holding = false;
+	private typed = false;
+	private missed = 0;
 
 	constructor(ctx: DurableObjectState, env: Env) {
 		super(ctx, env);
@@ -128,6 +135,8 @@ export class Room extends DurableObject<Env> {
 		this.goneSince = 0;
 		this.phase = "";
 		this.game = undefined;
+		this.holding = this.typed = false;
+		this.missed = 0;
 		const q = (v: string) => encodeURIComponent(v);
 		const url = `${this.env.GAME}/api/party/events?code=${q(s.code)}&id=${q(s.id)}&key=${q(s.key)}&chat=changed`;
 		this.push("sse-open", { id: 1, url: url.replace(/([?&])key=[^&]*/, "$1key=redacted") });
@@ -198,12 +207,15 @@ export class Room extends DurableObject<Env> {
 		const text = data.join("\n");
 		this.lastMsg = Date.now();
 		this.push("sse", { id: 1, type, data: text, lastEventId });
-		let msg: { state?: State };
+		let msg: { state?: State; typing?: unknown };
 		try {
 			msg = JSON.parse(text);
 		} catch {
 			return;
 		}
+		// what the turn's holder types comes on its own, a key at a time
+		const ty = msg?.typing as { id?: string; text?: string } | undefined;
+		if (ty && typeof ty === "object" && ty.id === s.id && ty.text) this.typed = true;
 		if (msg && typeof msg.state === "object" && msg.state) await this.onState(msg.state, s);
 	}
 
@@ -224,6 +236,18 @@ export class Room extends DurableObject<Env> {
 			else if (now - this.goneSince > GONE_MS) this.end("left");
 		} else {
 			this.goneSince = 0;
+		}
+
+		// their turns: one with no key pressed is a miss
+		const holds = st.holderId === s.id;
+		if (holds) {
+			if (!this.holding) this.typed = false;
+			this.holding = true;
+			if (st.typing) this.typed = true;
+		} else if (this.holding) {
+			this.missed = this.typed ? 0 : this.missed + 1;
+			this.holding = this.typed = false;
+			if (this.missed >= AWAY_TURNS) this.end("away");
 		}
 
 		const phase = st.phase ?? "";
