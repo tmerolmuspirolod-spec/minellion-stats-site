@@ -699,6 +699,49 @@ async function refresh() {
 setInterval(refresh, 15_000);
 document.addEventListener("visibilitychange", refresh);
 
+// Every select drawn as the site's own dropdown. The select stays in the page, hidden, and holds
+// the value, so change handlers work as before. Selects added later get it too.
+function fancy(root) {
+  for (const sel of root.querySelectorAll("select:not([data-fancy])")) {
+    sel.dataset.fancy = "1";
+    const box = document.createElement("span");
+    box.className = "dd";
+    sel.before(box);
+    box.innerHTML = `<button type="button" class="dd-b"></button><div class="dd-l" hidden></div>`;
+    box.prepend(sel);
+    const [btn, list] = [box.children[1], box.children[2]];
+    const sync = () => { btn.textContent = sel.options[sel.selectedIndex]?.text ?? ""; };
+    const close = () => { list.hidden = true; box.classList.remove("open"); };
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (!list.hidden) return close();
+      closeAll();
+      list.innerHTML = [...sel.options].map((o, i) => `<div data-i="${i}" class="${i === sel.selectedIndex ? "on" : ""}">${esc(o.text)}</div>`).join("");
+      list.hidden = false;
+      box.classList.add("open");
+    };
+    list.onclick = (e) => {
+      const d = e.target.closest("[data-i]");
+      if (!d) return;
+      sel.selectedIndex = +d.dataset.i;
+      sync();
+      close();
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    };
+    sel.addEventListener("change", sync);
+    sync();
+  }
+}
+function closeAll() {
+  for (const d of document.querySelectorAll(".dd.open")) {
+    d.classList.remove("open");
+    d.querySelector(".dd-l").hidden = true;
+  }
+}
+document.addEventListener("click", closeAll);
+document.addEventListener("keydown", (e) => e.key === "Escape" && closeAll());
+new MutationObserver(() => fancy(document)).observe(document.body, { childList: true, subtree: true });
+
 window.addEventListener("popstate", route);
 route();
 meIcon();
