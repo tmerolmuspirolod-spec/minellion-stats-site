@@ -7,6 +7,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const fmt = (n, d = 0) => (n == null || Number.isNaN(+n) ? "-" : Number(n).toLocaleString("en-US", { maximumFractionDigits: d, minimumFractionDigits: d }));
 const pct = (a, b) => (b ? `${Math.round((100 * a) / b)}%` : "-");
 const signed = (n) => (n == null ? "" : `${n > 0 ? "+" : ""}${fmt(n)}`);
+// the leaderboard's #1 in the game's top colour, the minellion red
+const tierAt = (r) => (r.place === 1 ? "t6" : tier(r.rating));
 const tier = (r) => (r == null ? "" : r >= 1800 ? "t5" : r >= 1600 ? "t4" : r >= 1400 ? "t3" : r >= 1200 ? "t2" : "t1");
 const plink = (name) => `/p/${encodeURIComponent(name)}`;
 const glink = (id) => `/g/${encodeURIComponent(id)}`;
@@ -74,7 +76,7 @@ async function drawHead(id, skin) {
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 255 || d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) { solid = false; break; }
   if (!solid) g.drawImage(t, 0, 0);
 }
-const who = (name, skin) => `<span class="who">${head(skin)}<span class="nm">${esc(name)}</span></span>`;
+const who = (name, skin, cls = "") => `<span class="who">${head(skin)}<span class="nm${cls ? " " + cls : ""}">${esc(name)}</span></span>`;
 
 // Tables: every column sorts on a click, numbers biggest first, names from A.
 // cols: { k, label, n (a number, right aligned), v (sort value), html (cell), cls }
@@ -199,8 +201,8 @@ async function showBoard() {
     return `<a class="step p${r.place}" href="${plink(r.name)}">
       <span class="place px sh">#${r.place}</span>
       ${head(r.skin, r.place === 1 ? 96 : 72)}
-      <div class="name px sh">${esc(r.name)}</div>
-      <div class="rt px sh ${tier(r.rating)}">${fmt(r.rating)}</div>
+      <div class="name px sh${r.place === 1 ? " t6" : ""}">${esc(r.name)}</div>
+      <div class="rt px sh ${tierAt(r)}">${fmt(r.rating)}</div>
       <div class="meta">${fmt(r.wins)} wins in ${fmt(r.games)} · ${pct(r.wins, r.games)}</div>
       <div class="meta">${m ? `${up(m.change) || "±0"} today` : "&nbsp;"}</div>
     </a>`;
@@ -218,8 +220,8 @@ async function showBoard() {
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin)}${star(r.name)}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
-    { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin, r.place === 1 ? "t6" : "")}${star(r.name)}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
+    { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tierAt(r)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
     { k: "rate", label: "Win rate", n: true, v: (r) => (r.games ? r.wins / r.games : 0), html: (r) => `${pct(r.wins, r.games)}<span class="bar hide-s"><i style="width:${r.games ? (100 * r.wins) / r.games : 0}%"></i></span>` },
