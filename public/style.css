@@ -147,7 +147,17 @@ table.turns td.c, table.turns th.c { text-align: center; padding: 6px 4px; }
 .card { background: var(--panel); border: 1px solid var(--line); padding: 18px 20px; margin-bottom: 14px; }
 .card .row { display: flex; gap: 12px; align-items: center; }
 label.tog { display: flex; align-items: center; gap: 8px; padding: 4px 0; cursor: pointer; }
-label.tog input { accent-color: var(--accent); width: 15px; height: 15px; }
+input[type=checkbox] { appearance: none; -webkit-appearance: none; width: 14px; height: 14px; margin: 0; padding: 0; flex: none;
+  border: 1px solid #444; background: var(--panel); cursor: pointer; }
+input[type=checkbox]:hover { border-color: var(--accent); }
+input[type=checkbox]:checked { border-color: var(--accent); background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='8'%3E%3Cpath d='M1 4l3 3 5-6' stroke='%23111' stroke-width='2' fill='none'/%3E%3C/svg%3E") no-repeat center; }
+.card.me .grow { flex: 1; min-width: 0; }
+.card.me .grow .dim { margin-top: 4px; font-size: 12px; }
+.card.me .side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.card.me .opts { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.card.me .shows { gap: 22px; flex-wrap: wrap; margin-top: 4px; }
+.card.me .shows.off { opacity: 0.35; }
+.card.me .opts > .row:last-child { margin-top: 8px; }
 .prose { max-width: 720px; }
 .prose p { color: #c8c8c8; }
 .prose ol, .prose ul { padding-left: 20px; color: #c8c8c8; }

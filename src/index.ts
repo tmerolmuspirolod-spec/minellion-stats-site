@@ -159,15 +159,21 @@ async function profile(env: Env, name: string): Promise<Profile> {
 async function me(req: Request, env: Env) {
 	const dev = await signedIn(req, env);
 	if (!dev) return json({ signedIn: false });
-	const names = (await env.DB.prepare("SELECT name FROM device_names WHERE device = ? ORDER BY seen DESC").bind(dev).all<{ name: string }>()).results;
+	const names = (await env.DB.prepare("SELECT name, seen FROM device_names WHERE device = ? ORDER BY seen DESC").bind(dev).all<{ name: string; seen: number }>()).results;
+	const latest = await env.DB.prepare("SELECT rows FROM boards ORDER BY t DESC LIMIT 1").first<string>("rows");
+	const board = latest ? (JSON.parse(latest) as BoardRow[]) : [];
 	const out = [];
-	for (const { name } of names) {
+	for (const { name, seen } of names) {
+		const p = await env.DB.prepare("SELECT games, wins, ranked, rating, skin, last FROM players WHERE key = ?").bind(name.toLowerCase()).first<Record<string, number | string | null>>();
 		const skin =
-			(await env.DB.prepare("SELECT skin FROM players WHERE key = ?").bind(name.toLowerCase()).first<string>("skin")) ??
+			p?.skin ??
 			(await env.DB.prepare("SELECT skin FROM results WHERE name = ? COLLATE NOCASE AND skin IS NOT NULL ORDER BY t DESC LIMIT 1").bind(name).first<string>("skin"));
-		out.push({ name, skin, ...(await profile(env, name)) });
+		const b = board.find((r) => r.name.toLowerCase() === name.toLowerCase());
+		out.push({ name, seen, skin, player: p ?? null, board: b ? { place: b.place, rating: b.rating } : null, ...(await profile(env, name)) });
 	}
-	return json({ signedIn: true, names: out });
+	// what this browser sent, seats are kept a week
+	const sent = await env.DB.prepare("SELECT COUNT(*) AS n, MAX(t) AS last FROM seats WHERE device = ?").bind(dev).first<{ n: number; last: number | null }>();
+	return json({ signedIn: true, names: out, sent: { week: sent?.n ?? 0, last: sent?.last ?? null } });
 }
 
 async function saveMe(req: Request, env: Env) {
@@ -380,6 +386,35 @@ async function players(env: Env, url: URL) {
 
 type Line = { id?: string; t: number; rating?: number | null; delta: number | null; place: number | null; ranked?: boolean | number; players?: number };
 
+// The rating from each leaderboard the player was on, where it moved with no game here
+// behind it: the graph then runs for everyone on the leaderboard, not only for games seen here.
+// The first one they were on is where the line starts.
+async function boardPoints(env: Env, key: string, games: { t: number }[]) {
+	const rows = (
+		await env.DB.prepare(
+			`SELECT b.t, json_extract(j.value, '$.rating') AS rating, json_extract(j.value, '$.games') AS games, json_extract(j.value, '$.place') AS place
+			 FROM boards b, json_each(b.rows) j
+			 WHERE instr(lower(b.rows), ?) > 0 AND lower(json_extract(j.value, '$.name')) = ? ORDER BY b.t`,
+		)
+			.bind(`"name":${JSON.stringify(key)}`, key)
+			.all<{ t: number; rating: number; games: number; place: number }>()
+	).results;
+	const out: { t: number; rating: number; delta: number | null; games?: number; board: true }[] = [];
+	let prev: { t: number; rating: number; games: number } | null = null;
+	for (const r of rows) {
+		if (r.rating == null) continue;
+		if (!prev) out.push({ t: r.t, rating: r.rating, delta: null, board: true });
+		else if (r.rating !== prev.rating || r.games !== prev.games) {
+			const seen = games.some((g) => g.t > prev!.t - 120_000 && g.t <= r.t + 120_000);
+			if (!seen) out.push({ t: r.t, rating: r.rating, delta: r.rating - prev.rating, games: Math.max(0, r.games - prev.games), board: true });
+		}
+		prev = r;
+	}
+	// a first leaderboard after the first game here adds nothing
+	if (out[0]?.delta === null && games.length && games[0].t <= out[0].t) out.shift();
+	return out;
+}
+
 async function player(env: Env, name: string) {
 	const key = name.toLowerCase();
 	if ((await unseen(env)).has(key)) return bad("no such player", 404);
@@ -412,11 +447,13 @@ async function player(env: Env, name: string) {
 		show: p.show,
 		computed: snap?.t ?? null,
 	};
-	if (p.show.rating)
-		out.ratings = merge(
+	if (p.show.rating) {
+		const games = merge(
 			results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
 			((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
 		).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
+		out.ratings = [...games, ...(await boardPoints(env, key, games))].sort((a, b) => a.t - b.t);
+	}
 	if (p.show.games)
 		out.games = merge(
 			results.map((r) => ({ id: r.game, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta })),
@@ -438,7 +475,16 @@ async function player(env: Env, name: string) {
 async function game(env: Env, id: string) {
 	const hidden = new Set(await hiddenList(env));
 	const bots = new Set(await botList(env));
-	const g = await env.DB.prepare("SELECT data FROM games WHERE id = ?").bind(id).first<string>("data");
+	let g = await env.DB.prepare("SELECT data FROM games WHERE id = ?").bind(id).first<string>("data");
+	// a room the site followed starts its id when the seat came in, home's copy when the game did:
+	// the same game is the one with the room's code that ended at the same time
+	if (!g) {
+		const r = await env.DB.prepare("SELECT code, t FROM results WHERE game = ? LIMIT 1").bind(id).first<{ code: string; t: number }>();
+		if (r)
+			g = await env.DB.prepare("SELECT data FROM games WHERE id LIKE ? AND t BETWEEN ? AND ? ORDER BY ABS(t - ?) LIMIT 1")
+				.bind(`${r.code}-%`, r.t - 120_000, r.t + 120_000, r.t)
+				.first<string>("data");
+	}
 	let v: Record<string, unknown>;
 	if (g) v = JSON.parse(g);
 	else {
