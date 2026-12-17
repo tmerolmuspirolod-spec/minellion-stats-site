@@ -600,6 +600,10 @@ function showGet() {
     <h2>Sign in</h2>
     ${SIGN_IN.replace(/<li><div>Install the userscript.*?<\/li>\s*/s, "")}
     <p class="dim">Signed in you can hide your page or parts of it.</p>
+    <div class="foot">
+      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats" rel="noreferrer">Userscript and extension source</a>
+      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats-site" rel="noreferrer">Site source</a>
+    </div>
   </div>`;
 }
 
