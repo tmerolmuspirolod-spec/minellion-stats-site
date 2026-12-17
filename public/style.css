@@ -220,3 +220,5 @@ tbody tr.starred[data-href]:hover td { background: #262010; }
 .dd-l div { padding: 6px 12px; white-space: nowrap; cursor: pointer; }
 .dd-l div:hover { background: var(--panel2); color: var(--accent); }
 .dd-l div.on { color: var(--accent); }
+.foot { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; gap: 24px; font-size: 12px; }
+.foot a { color: var(--dim); } .foot a:hover { color: var(--accent); }
