@@ -474,7 +474,7 @@ async function showGame(id) {
 async function showGlobal() {
   const days = +(new URLSearchParams(location.search).get("days") ?? 1) || 1;
   const n = routeN;
-  const [g, live] = await Promise.all([api(`/api/global?days=${days}`), api("/api/live").catch(() => null)]);
+  const g = await api(`/api/global?days=${days}`);
   if (n !== routeN) return;
   const span = days === 1 ? "today" : `in ${days} days`;
   const tz = -new Date().getTimezoneOffset() / 60;
@@ -495,10 +495,6 @@ async function showGlobal() {
     <div class="two">
       <div><h2>By hour <span class="dim lc">your time, last 30 days</span></h2>${bars(hours, (b) => `${b.label}:00 · ${fmt(b.v)} on average`)}</div>
       <div><h2>Daily puzzle</h2>${g.daily.length ? bars(g.daily.map((d) => ({ label: d.date ? d.date.slice(5) : d.day, v: d.players })), (b) => `${b.label} · ${fmt(b.v)} players`) : `<div class="empty">Nothing yet.</div>`}</div>
-    </div>
-    <div class="two">
-      <div><h2>Public rooms</h2><div id="rooms"></div></div>
-      <div><h2>Recent games <span class="dim lc">${fmt(g.total)} in all</span></h2><div id="recent"></div></div>
     </div>`;
   if (g.series.length > 1)
     chart($("#online"), g.series.map((x) => ({ ...x, v: x.peak ?? 0 })), {
@@ -506,20 +502,6 @@ async function showGlobal() {
       zero: true,
       tip: (x) => `<span class="px acc">${fmt(x.peak)}</span> <span class="dim">at most, ${fmt(x.avg)} on average</span><br><span class="dim">${when(x.t)}</span>`,
     });
-  const PHASE = { lobby: "Waiting", countdown: "Starting", playing: "Playing", round: "Playing", over: "Over" };
-  table($("#rooms"), live?.rooms ?? [], [
-    { k: "host", label: "Host", v: (r) => String(r.host ?? "").toLowerCase(), html: (r) => who(r.host ?? "-", r.skin) },
-    { k: "players", label: "Players", n: true, html: (r) => `${r.players}<span class="dim">/${r.max}</span>` },
-    { k: "hearts", label: "Hearts", n: true },
-    { k: "phase", label: "", html: (r) => `<span class="${r.phase === "lobby" ? "acc" : "dim"}">${PHASE[r.phase] ?? esc(r.phase)}</span>` },
-  ], { name: "rooms", sort: "players", page: 15, empty: "No public rooms right now." });
-  table($("#recent"), g.recent, [
-    { k: "t", label: "When", html: (x) => `<span class="dim">${when(x.t)}</span>` },
-    { k: "ranked", label: "", html: (x) => (x.ranked ? '<span class="chip ranked">ranked</span>' : '<span class="chip">party</span>') },
-    { k: "winner", label: "Winner", v: (x) => (x.winner ?? "").toLowerCase(), html: (x) => esc(x.winner ?? "-") },
-    { k: "players", label: "Players", n: true },
-    { k: "rounds", label: "Rounds", n: true },
-  ], { name: "recent", sort: "t", href: (x) => glink(x.id), page: 15, empty: "No games yet." });
 }
 
 // Me
