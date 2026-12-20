@@ -471,6 +471,13 @@ async function showGame(id) {
 
 // Global
 
+// where the extension and the source are, also once the nav shows Me instead of Get it
+const FOOT = `<div class="foot">
+      <a href="/get">Get it</a>
+      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats" rel="noreferrer">Userscript and extension source</a>
+      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats-site" rel="noreferrer">Site source</a>
+    </div>`;
+
 async function showGlobal() {
   const days = +(new URLSearchParams(location.search).get("days") ?? 1) || 1;
   const n = routeN;
@@ -495,7 +502,8 @@ async function showGlobal() {
     <div class="two">
       <div><h2>By hour <span class="dim lc">your time, last 30 days</span></h2>${bars(hours, (b) => `${b.label}:00 · ${fmt(b.v)} on average`)}</div>
       <div><h2>Daily puzzle</h2>${g.daily.length ? bars(g.daily.map((d) => ({ label: d.date ? d.date.slice(5) : d.day, v: d.players })), (b) => `${b.label} · ${fmt(b.v)} players`) : `<div class="empty">Nothing yet.</div>`}</div>
-    </div>`;
+    </div>
+    ${FOOT}`;
   if (g.series.length > 1)
     chart($("#online"), g.series.map((x) => ({ ...x, v: x.peak ?? 0 })), {
       id: "o",
@@ -537,7 +545,7 @@ async function showMe() {
       <div class="opts">
         <label class="tog"><input type="checkbox" data-hidden ${n.hidden ? "checked" : ""}> Hide my page</label>
         <div class="row shows">${SHOW.map(([k, l]) => `<label class="tog"><input type="checkbox" data-k="${k}" ${n.show[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-        <div class="row"><span class="dim" data-saved></span><a class="acc" style="margin-left:auto" href="${plink(n.name)}">Open my page</a></div>
+        <div class="row"><span class="dim" data-saved></span><button data-rm style="margin-left:auto">Remove</button><a class="acc" href="${plink(n.name)}">Open my page</a></div>
       </div>
     </div>`;
     }).join("") : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
@@ -548,6 +556,23 @@ async function showMe() {
     const shows = card.querySelector(".shows");
     const dim = () => shows.classList.toggle("off", card.querySelector("[data-hidden]").checked);
     dim();
+    // a name played by mistake: gone from this list until it plays from this browser again
+    const rm = card.querySelector("[data-rm]");
+    rm.addEventListener("click", async () => {
+      if (!rm.dataset.sure) {
+        rm.dataset.sure = "1";
+        rm.textContent = "Press again to remove";
+        return;
+      }
+      try {
+        await api("/api/me", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n.name, remove: true }) });
+        route();
+      } catch (e) {
+        const saved = card.querySelector("[data-saved]");
+        saved.textContent = e.message;
+        saved.className = "bad";
+      }
+    });
     card.addEventListener("change", async () => {
       dim();
       const show = Object.fromEntries([...card.querySelectorAll("[data-k]")].map((c) => [c.dataset.k, c.checked]));
@@ -600,10 +625,7 @@ function showGet() {
     <h2>Sign in</h2>
     ${SIGN_IN.replace(/<li><div>Install the userscript.*?<\/li>\s*/s, "")}
     <p class="dim">Signed in you can hide your page or parts of it.</p>
-    <div class="foot">
-      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats" rel="noreferrer">Userscript and extension source</a>
-      <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats-site" rel="noreferrer">Site source</a>
-    </div>
+    ${FOOT}
   </div>`;
 }
 

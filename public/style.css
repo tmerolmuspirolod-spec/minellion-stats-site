@@ -90,6 +90,7 @@ button.on { border-color: var(--accent); color: var(--accent); }
 input.wide { width: 100%; max-width: 420px; padding: 9px 12px; }
 .tools { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; }
 .tools .note { color: var(--dim); margin-left: auto; }
+.tools input, .tools button, .tools .dd-b { height: 34px; padding-top: 0; padding-bottom: 0; }
 .bar { display: inline-block; height: 4px; background: var(--line2); width: 60px; vertical-align: middle; margin-left: 8px; }
 .bar > i { display: block; height: 100%; background: var(--accent); }
 
@@ -121,6 +122,8 @@ input.wide { width: 100%; max-width: 420px; padding: 9px 12px; }
 .ranges button.on { border-color: var(--accent); color: var(--accent); }
 .two { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .two > div { min-width: 0; }
+/* tables side by side keep the same row height, so they end level */
+.two td { height: 35px; padding-top: 0; padding-bottom: 0; }
 
 /* news */
 .news .item { display: flex; justify-content: space-between; gap: 12px; padding: 7px 12px; border-bottom: 1px solid var(--line); }
@@ -158,6 +161,8 @@ input[type=checkbox]:checked { border-color: var(--accent); background: var(--ac
 .card.me .shows { gap: 22px; flex-wrap: wrap; margin-top: 4px; }
 .card.me .shows.off { opacity: 0.35; }
 .card.me .opts > .row:last-child { margin-top: 8px; }
+.card.me [data-rm] { padding: 3px 10px; font-size: 12px; color: var(--dim); }
+.card.me [data-rm][data-sure] { color: var(--red); border-color: var(--red); }
 .prose { max-width: 720px; }
 .prose p { color: #c8c8c8; }
 .prose ol, .prose ul { padding-left: 20px; color: #c8c8c8; }
