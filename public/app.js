@@ -471,9 +471,8 @@ async function showGame(id) {
 
 // Global
 
-// where the extension and the source are, also once the nav shows Me instead of Get it
+// the source, also once the nav shows Me instead of Get it
 const FOOT = `<div class="foot">
-      <a href="/get">Get it</a>
       <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats" rel="noreferrer">Userscript and extension source</a>
       <a href="https://github.com/tmerolmuspirolod-spec/minellion-stats-site" rel="noreferrer">Site source</a>
     </div>`;
