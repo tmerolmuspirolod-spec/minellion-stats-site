@@ -3,7 +3,7 @@
 // polls the game's leaderboard, rooms and daily count. Home is never called from here, it only calls in.
 
 import { Room, type Seat } from "./room";
-import { counting, limits, overSize, overWrites, save, type Tally } from "./budget";
+import { counting, HIGH_UNTIL, limits, overSize, overWrites, save, type Tally } from "./budget";
 export { Room };
 
 export interface Env {
@@ -117,7 +117,13 @@ async function seat(req: Request, env: Env) {
 		const rooms = await env.DB.prepare("SELECT COUNT(DISTINCT code) AS n FROM seats WHERE t >= ?").bind(midnight).first<number>("n");
 		if ((rooms ?? 0) >= limits().rooms) return bad("the site is full for today", 429);
 	}
-	await env.DB.prepare("INSERT INTO seats (device, code, t) VALUES (?, ?, ?)").bind(dev, code, Date.now()).run();
+	const today = new Date().toISOString().slice(0, 10);
+	await env.DB.batch([
+		env.DB.prepare("INSERT INTO seats (device, code, t) VALUES (?, ?, ?)").bind(dev, code, Date.now()),
+		env.DB.prepare("INSERT INTO device_days (device, day, seats) VALUES (?, ?, 1) ON CONFLICT (device, day) DO UPDATE SET seats = seats + 1").bind(dev, today),
+		// rooms opened a day, kept like the day's writes
+		...(known ? [] : [env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1").bind(`rooms:${today}`)]),
+	]);
 	const room = env.ROOM.get(env.ROOM.idFromName(code));
 	const status = await room.seat({ code, id, key, device: dev } satisfies Seat);
 	return json({ status });
@@ -185,6 +191,11 @@ async function saveMe(req: Request, env: Env) {
 	const name = String(b?.name ?? "");
 	const mine = await env.DB.prepare("SELECT 1 AS ok FROM device_names WHERE device = ? AND name = ?").bind(dev, name).first("ok");
 	if (!mine) return bad("not one of your names", 403);
+	// it comes back when this browser plays as it again
+	if (b?.remove) {
+		await env.DB.prepare("DELETE FROM device_names WHERE device = ? AND name = ?").bind(dev, name).run();
+		return json({ ok: true });
+	}
 	const show = Object.fromEntries(SHOW.map((k) => [k, (b?.show as Record<string, unknown> | undefined)?.[k] !== false]));
 	await env.DB.prepare(
 		"INSERT INTO profiles (name, hidden, show, updated) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET hidden = excluded.hidden, show = excluded.show, updated = excluded.updated",
@@ -590,6 +601,78 @@ async function live(env: Env) {
 
 // Home
 
+// What home shows about the site: its switch and limits, the day by day use, and every install
+// with the names it played as.
+async function status(env: Env) {
+	const now = Date.now();
+	const m = Object.fromEntries((await env.DB.prepare("SELECT k, v FROM meta WHERE k != 'bots'").all<{ k: string; v: string }>()).results.map((r) => [r.k, r.v]));
+	const perDay = (prefix: string) =>
+		Object.fromEntries(Object.entries(m).filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), Number(v)]));
+	const devices = (
+		await env.DB.prepare(
+			`SELECT d.token AS id, d.created, d.seen,
+			   (SELECT json_group_array(json_object('name', n.name, 'seen', n.seen)) FROM device_names n WHERE n.device = d.token) AS names,
+			   (SELECT COUNT(*) FROM seats s WHERE s.device = d.token) AS week,
+			   (SELECT MAX(t) FROM seats s WHERE s.device = d.token) AS last,
+			   (SELECT COALESCE(SUM(seats), 0) FROM device_days x WHERE x.device = d.token) AS seats,
+			   (SELECT COUNT(*) FROM device_days x WHERE x.device = d.token) AS days,
+			   (SELECT MAX(day) FROM device_days x WHERE x.device = d.token) AS last_day,
+			   EXISTS (SELECT 1 FROM sessions x WHERE x.device = d.token AND x.expires > ?) AS signed
+			 FROM devices d ORDER BY d.seen DESC`,
+		)
+			.bind(now)
+			.all<Record<string, unknown>>()
+	).results.map((d) => ({ ...d, names: JSON.parse(String(d.names ?? "[]")), signed: !!d.signed }));
+	const daily = (await env.DB.prepare("SELECT day, COUNT(*) AS devices, SUM(seats) AS seats FROM device_days GROUP BY day ORDER BY day").all()).results;
+	const installs = (await env.DB.prepare("SELECT date(created / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM devices GROUP BY 1 ORDER BY 1").all()).results;
+	const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE id > ?").bind(Number(m.acked ?? 0)).first<number>("n");
+	const hidden = (await env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1").all<{ name: string }>()).results.map((r) => r.name);
+	return {
+		now,
+		off: m.off === "1",
+		limits: limits(),
+		high_until: HIGH_UNTIL,
+		size: Number(m.size ?? 0),
+		writes: perDay("writes:"),
+		rooms: perDay("rooms:"),
+		pending: pending ?? 0,
+		hidden,
+		devices,
+		daily,
+		installs,
+	};
+}
+
+// What home can change: the switch, a name or install, a page hidden.
+async function admin(req: Request, env: Env) {
+	const b = await body(req);
+	const dev = String(b?.device ?? "");
+	const name = String(b?.name ?? "");
+	switch (b?.do) {
+		case "off":
+		case "on":
+			await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('off', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(b.do === "off" ? "1" : "0").run();
+			break;
+		case "forget":
+			await env.DB.prepare("DELETE FROM device_names WHERE device = ? AND name = ?").bind(dev, name).run();
+			break;
+		case "hide":
+			await env.DB.prepare(
+				"INSERT INTO profiles (name, hidden, show, updated) VALUES (?, ?, '{}', ?) ON CONFLICT (name) DO UPDATE SET hidden = excluded.hidden, updated = excluded.updated",
+			)
+				.bind(name.toLowerCase(), b?.hidden ? 1 : 0, Date.now())
+				.run();
+			break;
+		case "drop":
+			// the install has to pair again, its tally stays
+			await env.DB.batch(["devices WHERE token", "device_names WHERE device", "sessions WHERE device", "logins WHERE device", "seats WHERE device"].map((w) => env.DB.prepare(`DELETE FROM ${w} = ?`).bind(dev)));
+			break;
+		default:
+			return bad("do must be off, on, forget, hide or drop");
+	}
+	return json({ ok: true });
+}
+
 // what home pushes that adds rows, turned down past the day's writes or the size limit
 const GROWS = new Set(["snapshots", "games", "boards", "polls", "days", "replay"]);
 
@@ -684,6 +767,10 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 			if (Array.isArray(b?.bots)) await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('bots', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(b.bots.map(String))).run();
 			return json({ ok: true });
 		}
+		case "status":
+			return json(await status(env));
+		case "admin":
+			return await admin(req, env);
 		case "profiles": {
 			const rows = (await env.DB.prepare("SELECT name, hidden, show, updated FROM profiles").all()).results;
 			return json({ profiles: rows });

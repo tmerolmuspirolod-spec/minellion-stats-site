@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS device_names (
 );
 CREATE INDEX IF NOT EXISTS device_names_name ON device_names (name);
 
+-- Seats a device sent each day (UTC). Kept for good, so use can be followed past the week seats last.
+CREATE TABLE IF NOT EXISTS device_days (
+    device TEXT NOT NULL,
+    day TEXT NOT NULL,
+    seats INTEGER NOT NULL,
+    PRIMARY KEY (device, day)
+);
+
 -- Seats sent, for limits and for the log. The key stays in the room's own storage.
 CREATE TABLE IF NOT EXISTS seats (
     device TEXT NOT NULL,
