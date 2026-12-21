@@ -262,6 +262,14 @@ async function showBoard() {
 const STARS = "stars";
 const starred = () => { try { return new Set(JSON.parse(localStorage.getItem(STARS) || "[]")); } catch { return new Set(); } };
 const isStar = (name) => starred().has(String(name).toLowerCase());
+// the star's 9 pixels a side, each a whole number of screen pixels at any zoom: 2 page pixels
+// each, 3 next to a name
+function starSize() {
+  const r = devicePixelRatio || 1;
+  for (const [k, n] of [["--star", 2], ["--star-big", 3]]) document.documentElement.style.setProperty(k, `${(9 * Math.max(1, Math.round(n * r))) / r}px`);
+}
+starSize();
+addEventListener("resize", starSize);
 const star = (name) => `<button class="star${isStar(name) ? " on" : ""}" data-star="${esc(name)}" title="Star"><i class="pstar"></i></button>`;
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("button[data-star]");
