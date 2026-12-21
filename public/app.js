@@ -559,8 +559,13 @@ function countUp(root) {
 
 // Records
 
+// a long time, in its two largest units
+const span = (ms) => {
+  const m = Math.round(ms / 60_000), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? `${d}d ${h % 24}h` : h ? `${h}h ${m % 60}m` : `${m}m`;
+};
 const REC = [
-  ["peak", "Highest rating", "on the leaderboard", (r) => `<span class="px ${tier(r.v)}">${fmt(r.v)}</span>`],
+  ["top", "Longest at #1", "on the leaderboard, in all", (r) => span(r.v), (r) => (Date.now() - r.t < 15 * 60_000 ? `<span class="acc">#1 now</span>` : `until ${day(r.t)}`)],
   ["streak", "Longest win streak", "wins in a row", (r) => fmt(r.v)],
   ["day", "Most wins in a day", "UTC days", (r) => fmt(r.v), (r) => (r.date ? day(Date.parse(r.date)) : "")],
   ["wins", "Most wins", "games seen here", (r) => fmt(r.v), (r) => `${pct(r.wins, r.games)} of ${fmt(r.games)}`],

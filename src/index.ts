@@ -621,19 +621,17 @@ async function game(env: Env, id: string) {
 	return json(v);
 }
 
-// Records: what home worked out from every game the site shows, and the best ratings the
-// leaderboard has had. Five to a list, without hidden players, players who turned records off
+// Records: what home worked out from every game the site shows and from its leaderboards. Five to a list, without hidden players, players who turned records off
 // and players taken off the leaderboard: they left it with a rating that would still be on it,
 // which can mean they were removed for cheating.
 async function records(env: Env) {
 	return json(await recordList(env));
 }
 async function recordList(env: Env): Promise<Record<string, unknown>> {
-	const [snapR, hiddenR, botsR, peakR, outR, goneR] = await env.DB.batch([
+	const [snapR, hiddenR, botsR, outR, goneR] = await env.DB.batch([
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
 		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
-		env.DB.prepare("SELECT name, skin, peak AS v, last_t AS t FROM lb_names WHERE peak IS NOT NULL ORDER BY peak DESC LIMIT 40"),
 		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
 	]);
@@ -644,7 +642,6 @@ async function recordList(env: Env): Promise<Record<string, unknown>> {
 	const out: Record<string, unknown> = { t: snap?.t ?? null };
 	const keep = (list: unknown) => ((list as { name?: string }[]) ?? []).filter((r) => r.name && !hide.has(r.name.toLowerCase())).slice(0, 5);
 	for (const [k, v] of Object.entries(snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {})) out[k] = keep(v);
-	out.peak = keep(peakR.results);
 	return out;
 }
 
