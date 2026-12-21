@@ -6,9 +6,9 @@
     "client": "scripts/client.sh",
     "dev": "npm run client && wrangler dev --port 8799 --test-scheduled",
     "check": "tsc -p .",
-    "db:local": "wrangler d1 execute stats --local --file schema.sql",
+    "db:local": "wrangler d1 execute stats --local --file schema.sql && wrangler d1 execute stats-hist --local --file schema-hist.sql",
     "db:pull": "scripts/db-pull.sh",
-    "db:remote": "scripts/cf.sh d1 execute stats --remote --file schema.sql",
+    "db:remote": "scripts/cf.sh d1 execute stats --remote --file schema.sql && scripts/cf.sh d1 execute stats-hist --remote --file schema-hist.sql",
     "deploy": "npm run check && npm run client && scripts/cf.sh deploy",
     "off": "scripts/cf.sh d1 execute stats --remote --command \"INSERT INTO meta (k, v) VALUES ('off', '1') ON CONFLICT (k) DO UPDATE SET v = '1'\"",
     "on": "scripts/cf.sh d1 execute stats --remote --command \"INSERT INTO meta (k, v) VALUES ('off', '0') ON CONFLICT (k) DO UPDATE SET v = '0'\""

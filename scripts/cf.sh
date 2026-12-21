@@ -8,7 +8,7 @@ if [ ! -f deploy.env ]; then
   exit 1
 fi
 . ./deploy.env
-[ -n "$ACCOUNT_ID" ] && [ -n "$DATABASE_ID" ] || { echo "deploy.env needs ACCOUNT_ID and DATABASE_ID" >&2; exit 1; }
-sed "s/\"database_id\": \"local\"/\"database_id\": \"$DATABASE_ID\"/" wrangler.jsonc > wrangler.deploy.jsonc
+[ -n "$ACCOUNT_ID" ] && [ -n "$DATABASE_ID" ] && [ -n "$HIST_DATABASE_ID" ] || { echo "deploy.env needs ACCOUNT_ID, DATABASE_ID and HIST_DATABASE_ID" >&2; exit 1; }
+sed -e "s/\"database_id\": \"local\"/\"database_id\": \"$DATABASE_ID\"/" -e "s/\"database_id\": \"local-hist\"/\"database_id\": \"$HIST_DATABASE_ID\"/" wrangler.jsonc > wrangler.deploy.jsonc
 export CLOUDFLARE_ACCOUNT_ID="$ACCOUNT_ID"
 exec npx wrangler "$@" -c wrangler.deploy.jsonc

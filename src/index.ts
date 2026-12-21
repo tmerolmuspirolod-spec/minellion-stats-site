@@ -3,11 +3,14 @@
 // polls the game's leaderboard, rooms and daily count. Home is never called from here, it only calls in.
 
 import { Room, type Seat } from "./room";
-import { counting, HIGH_UNTIL, limits, overSize, overWrites, save, type Tally } from "./budget";
+import { counting, HIGH_UNTIL, limits, overHist, overSize, overWrites, save, type Tally } from "./budget";
 export { Room };
 
 export interface Env {
 	DB: D1Database;
+	// the second database: raw events waiting for home and the stored leaderboards, which grow
+	// the most and are only kept a while
+	HIST: D1Database;
 	ROOM: DurableObjectNamespace<Room>;
 	ASSETS: Fetcher;
 	GAME: string;
@@ -168,7 +171,7 @@ async function me(req: Request, env: Env) {
 	const dev = await signedIn(req, env);
 	if (!dev) return json({ signedIn: false });
 	const names = (await env.DB.prepare("SELECT name, seen FROM device_names WHERE device = ? ORDER BY seen DESC").bind(dev).all<{ name: string; seen: number }>()).results;
-	const latest = await env.DB.prepare("SELECT rows FROM boards ORDER BY t DESC LIMIT 1").first<string>("rows");
+	const latest = await env.HIST.prepare("SELECT rows FROM boards ORDER BY t DESC LIMIT 1").first<string>("rows");
 	const board = latest ? (JSON.parse(latest) as BoardRow[]) : [];
 	const out = [];
 	for (const { name, seen } of names) {
@@ -278,10 +281,11 @@ function changes(env: Env, t: number, prevT: number | null, prev: BoardRow[], ne
 // Stores a leaderboard unless it is the same as the one before, with what changed.
 async function storeBoard(env: Env, t: number, rows: BoardRow[]): Promise<boolean> {
 	const text = JSON.stringify(rows);
-	if (await env.DB.prepare("SELECT 1 AS ok FROM boards WHERE t = ?").bind(t).first("ok")) return false;
-	const prev = await env.DB.prepare("SELECT t, rows FROM boards WHERE t < ? ORDER BY t DESC LIMIT 1").bind(t).first<{ t: number; rows: string }>();
+	if (await env.HIST.prepare("SELECT 1 AS ok FROM boards WHERE t = ?").bind(t).first("ok")) return false;
+	const prev = await env.HIST.prepare("SELECT t, rows FROM boards WHERE t < ? ORDER BY t DESC LIMIT 1").bind(t).first<{ t: number; rows: string }>();
 	if (prev?.rows === text) return false;
-	const ops = [env.DB.prepare("INSERT OR IGNORE INTO boards (t, rows) VALUES (?, ?)").bind(t, text), ...changes(env, t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], rows)];
+	await env.HIST.prepare("INSERT OR IGNORE INTO boards (t, rows) VALUES (?, ?)").bind(t, text).run();
+	const ops = changes(env, t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], rows);
 	for (let i = 0; i < ops.length; i += 100) await env.DB.batch(ops.slice(i, i + 100));
 	return true;
 }
@@ -289,8 +293,8 @@ async function storeBoard(env: Env, t: number, rows: BoardRow[]): Promise<boolea
 // Works the news and lb_names out again from the stored leaderboards, a few at a time.
 async function replay(env: Env, after: number) {
 	if (!after) await env.DB.batch([env.DB.prepare("DELETE FROM news"), env.DB.prepare("DELETE FROM lb_names"), env.DB.prepare("DELETE FROM board_points")]);
-	const list = (await env.DB.prepare("SELECT t, rows FROM boards WHERE t > ? ORDER BY t LIMIT 25").bind(after).all<{ t: number; rows: string }>()).results;
-	let prev = await env.DB.prepare("SELECT t, rows FROM boards WHERE t <= ? ORDER BY t DESC LIMIT 1").bind(after).first<{ t: number; rows: string }>();
+	const list = (await env.HIST.prepare("SELECT t, rows FROM boards WHERE t > ? ORDER BY t LIMIT 25").bind(after).all<{ t: number; rows: string }>()).results;
+	let prev = await env.HIST.prepare("SELECT t, rows FROM boards WHERE t <= ? ORDER BY t DESC LIMIT 1").bind(after).first<{ t: number; rows: string }>();
 	const ops: D1PreparedStatement[] = [];
 	for (const b of list) {
 		ops.push(...changes(env, b.t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], JSON.parse(b.rows)));
@@ -303,16 +307,21 @@ async function replay(env: Env, after: number) {
 async function board(env: Env) {
 	// all at once, each from the newest leaderboard: the database is far from most visitors
 	const last = "(SELECT MAX(t) FROM boards)";
-	const [latestR, dayR, firstR, halfR, hiddenR, botsR, freshR, goneR, recentR] = await env.DB.batch([
-		env.DB.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1"),
-		env.DB.prepare(`SELECT t, rows FROM boards WHERE t <= ${last} - ? ORDER BY t DESC LIMIT 1`).bind(DAY),
-		env.DB.prepare("SELECT t, rows FROM boards ORDER BY t LIMIT 1"),
-		env.DB.prepare(`SELECT rows FROM boards WHERE t <= ${last} - 1800000 ORDER BY t DESC LIMIT 1`),
-		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
-		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
-		env.DB.prepare("SELECT t, name, data FROM news WHERE kind = 'joined' ORDER BY t DESC, id DESC LIMIT 150"),
-		env.DB.prepare("SELECT name, rating, place, best, peak, skin, helmet, left_t, last_t FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar ORDER BY left_t DESC LIMIT 50"),
-		env.DB.prepare(`SELECT key, last_played FROM lb_names WHERE left_t IS NULL AND last_played >= ${last} - 1800000`),
+	const lastT = Number(await env.HIST.prepare("SELECT MAX(t) AS t FROM boards").first<number>("t")) || 0;
+	const [[latestR, dayR, firstR, halfR], [hiddenR, botsR, freshR, goneR, recentR]] = await Promise.all([
+		env.HIST.batch([
+			env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1"),
+			env.HIST.prepare(`SELECT t, rows FROM boards WHERE t <= ${last} - ? ORDER BY t DESC LIMIT 1`).bind(DAY),
+			env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t LIMIT 1"),
+			env.HIST.prepare(`SELECT rows FROM boards WHERE t <= ${last} - 1800000 ORDER BY t DESC LIMIT 1`),
+		]),
+		env.DB.batch([
+			env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+			env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
+			env.DB.prepare("SELECT t, name, data FROM news WHERE kind = 'joined' ORDER BY t DESC, id DESC LIMIT 150"),
+			env.DB.prepare("SELECT name, rating, place, best, peak, skin, helmet, left_t, last_t FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar ORDER BY left_t DESC LIMIT 50"),
+			env.DB.prepare("SELECT key, last_played FROM lb_names WHERE left_t IS NULL AND last_played >= ? - 1800000").bind(lastT),
+		]),
 	]);
 	type Board = { t: number; rows: string };
 	const latest = latestR.results[0] as Board | undefined;
@@ -436,7 +445,8 @@ function boardPoints(rows: { t: number; prev_t: number | null; rating: number; g
 async function player(env: Env, name: string) {
 	const key = name.toLowerCase();
 	// everything in one go: the database is far from most visitors, each wait costs a round trip
-	const [hiddenR, botsR, profileR, resultsR, snapR, latestR, pointsR] = await env.DB.batch([
+	const latestQ = env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").all();
+	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR] = await env.DB.batch([
 		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(key),
@@ -446,9 +456,9 @@ async function player(env: Env, name: string) {
 			   (SELECT lower(value) FROM json_each(COALESCE((SELECT v FROM meta WHERE k = 'bots'), '[]')))) ORDER BY t`,
 		).bind(name),
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'player' AND key = ?").bind(key),
-		env.DB.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1"),
 		env.DB.prepare("SELECT t, prev_t, rating, games FROM board_points WHERE key = ? ORDER BY t").bind(key),
 	]);
+	const latestR = await latestQ;
 	const hidden = (hiddenR.results as { name: string }[]).map((r) => r.name);
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
 	const bots = ((botsV ? JSON.parse(botsV) : []) as string[]).map((n) => n.toLowerCase());
@@ -557,6 +567,7 @@ async function global(env: Env, url: URL) {
 	const from = now - days * DAY;
 	const bucket = Math.max(300_000, Math.floor((days * DAY) / 300));
 	// all at once: the database is far from most visitors, each wait costs a round trip
+	const boardT = env.HIST.prepare("SELECT MAX(t) AS t FROM boards").all();
 	const r = await env.DB.batch([
 		env.DB.prepare(
 			"SELECT (t / ?1) * ?1 AS t, MAX(online) AS peak, AVG(online) AS avg, MAX(rooms) AS rooms, MAX(playing) AS playing FROM polls WHERE t >= ?2 GROUP BY t / ?1 ORDER BY t",
@@ -573,8 +584,8 @@ async function global(env: Env, url: URL) {
 			`SELECT id, t, ranked, json_extract(data, '$.winner') AS winner, json_array_length(data, '$.players') AS players, json_array_length(data, '$.rounds') AS rounds
 			 FROM games ORDER BY t DESC LIMIT 40`,
 		),
-		env.DB.prepare("SELECT MAX(t) AS t FROM boards"),
 	]);
+	r.push(await boardT);
 	const one = (i: number, k: string) => ((r[i].results[0] as Record<string, unknown> | undefined)?.[k] ?? null);
 	const series = r[0].results;
 	const last = r[1].results[0] ?? null;
@@ -625,7 +636,7 @@ async function status(env: Env) {
 	).results.map((d) => ({ ...d, names: JSON.parse(String(d.names ?? "[]")), signed: !!d.signed }));
 	const daily = (await env.DB.prepare("SELECT day, COUNT(*) AS devices, SUM(seats) AS seats FROM device_days GROUP BY day ORDER BY day").all()).results;
 	const installs = (await env.DB.prepare("SELECT date(created / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM devices GROUP BY 1 ORDER BY 1").all()).results;
-	const pending = await env.DB.prepare("SELECT COUNT(*) AS n FROM chunks WHERE id > ?").bind(Number(m.acked ?? 0)).first<number>("n");
+	const pending = await env.HIST.prepare("SELECT COUNT(*) AS n FROM chunks WHERE id > ?").bind(Number(m.acked ?? 0)).first<number>("n");
 	const hidden = (await env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1").all<{ name: string }>()).results.map((r) => r.name);
 	return {
 		now,
@@ -633,6 +644,7 @@ async function status(env: Env) {
 		limits: limits(),
 		high_until: HIGH_UNTIL,
 		size: Number(m.size ?? 0),
+		size_hist: Number(m["size:hist"] ?? 0),
 		writes: perDay("writes:"),
 		rooms: perDay("rooms:"),
 		pending: pending ?? 0,
@@ -680,7 +692,7 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 	if (!isHome(req, env)) return bad("no", 401);
 	if (req.method === "POST" && GROWS.has(parts[0])) {
 		if (await overWrites(env.DB)) return bad("the day's writes are used up, try again tomorrow", 429);
-		if (parts[0] !== "polls" && parts[0] !== "days" && (await overSize(env.DB))) return bad("the database is full", 507);
+		if (parts[0] === "boards" ? await overHist(env.DB) : parts[0] !== "polls" && parts[0] !== "days" && (await overSize(env.DB))) return bad("the database is full", 507);
 	}
 	const items = async <T>() => {
 		const b = await body(req);
@@ -693,7 +705,7 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 		case "chunks": {
 			const after = Number(url.searchParams.get("after") ?? 0) || 0;
 			const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 100) || 100, 1), 500);
-			const rows = (await env.DB.prepare("SELECT id, session, t, events FROM chunks WHERE id > ? ORDER BY id LIMIT ?").bind(after, limit).all<{ id: number; session: string; t: number; events: string }>()).results;
+			const rows = (await env.HIST.prepare("SELECT id, session, t, events FROM chunks WHERE id > ? ORDER BY id LIMIT ?").bind(after, limit).all<{ id: number; session: string; t: number; events: string }>()).results;
 			return json({ chunks: rows.map((r) => ({ id: r.id, session: r.session, t: r.t, events: JSON.parse(r.events) })) });
 		}
 		case "ack": {
@@ -751,6 +763,8 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 			return json({ ok: true, stored: list.length });
 		}
 		case "days": {
+			// home reads them back to fill days it missed
+			if (req.method === "GET") return json({ days: (await env.DB.prepare("SELECT day, date, players, t FROM days ORDER BY day").all()).results });
 			const list = await items<{ day: number; date: string | null; players: number | null; t: number }>();
 			const put = env.DB.prepare(
 				"INSERT INTO days (day, date, players, t) VALUES (?, ?, ?, ?) ON CONFLICT (day) DO UPDATE SET date = excluded.date, players = MAX(COALESCE(players, 0), excluded.players), t = MAX(t, excluded.t)",
@@ -769,17 +783,21 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 		}
 		case "status":
 			return json(await status(env));
+		// what the site recorded on its own between two times, for home to fill a gap with
+		case "archive": {
+			const from = Number(url.searchParams.get("from")) || 0;
+			const to = Number(url.searchParams.get("to")) || 0;
+			const after = Math.max(from, Number(url.searchParams.get("after")) || 0);
+			const boards = (await env.HIST.prepare("SELECT t, rows FROM boards WHERE t > ? AND t < ? ORDER BY t LIMIT 50").bind(after, to).all<{ t: number; rows: string }>()).results;
+			const polls = after === from ? (await env.DB.prepare("SELECT t, online, rooms, playing FROM polls WHERE t > ? AND t < ? ORDER BY t").bind(from, to).all()).results : [];
+			return json({ boards: boards.map((b) => ({ t: b.t, rows: JSON.parse(b.rows) })), polls, more: boards.length === 50 });
+		}
+
 		case "admin":
 			return await admin(req, env);
 		case "profiles": {
 			const rows = (await env.DB.prepare("SELECT name, hidden, show, updated FROM profiles").all()).results;
 			return json({ profiles: rows });
-		}
-		case "status": {
-			const c = await env.DB.prepare("SELECT COUNT(*) AS n, MAX(id) AS last FROM chunks").first();
-			const d = await env.DB.prepare("SELECT COUNT(*) AS n FROM devices").first<number>("n");
-			const acked = await env.DB.prepare("SELECT v FROM meta WHERE k = 'acked'").first<string>("v");
-			return json({ chunks: c, devices: d, acked: Number(acked ?? 0), off: await isOff(env) });
 		}
 	}
 	return bad("no such sync route", 404);
@@ -816,7 +834,7 @@ async function poll(env: Env) {
 	const [lb, rooms, today] = await Promise.allSettled([get("/api/party/leaderboard"), get("/api/party/rooms"), get("/api/today")]);
 	if (lb.status === "fulfilled") {
 		const rows = ((lb.value.rows ?? []) as BoardRow[]).map((r) => ({ place: r.place, name: r.name, rating: r.rating, games: r.games, wins: r.wins, skin: r.skin ?? null, helmet: r.helmet ?? null }));
-		if (rows.length) await storeBoard(env, now, rows);
+		if (rows.length && !(await overHist(env.DB))) await storeBoard(env, now, rows);
 	} else console.error("leaderboard", String(lb.reason));
 	if (rooms.status === "fulfilled") {
 		const list = (rooms.value.rooms ?? []) as { phase?: string }[];
@@ -837,12 +855,18 @@ async function prune(env: Env) {
 	const now = Date.now();
 	const acked = Number((await env.DB.prepare("SELECT v FROM meta WHERE k = 'acked'").first<string>("v")) ?? 0);
 	await env.DB.batch([
-		env.DB.prepare("DELETE FROM chunks WHERE id <= ? AND t < ?").bind(acked, now - 7 * DAY),
+
 		env.DB.prepare("DELETE FROM logins WHERE expires < ?").bind(now),
 		env.DB.prepare("DELETE FROM sessions WHERE expires < ?").bind(now),
 		env.DB.prepare("DELETE FROM seats WHERE t < ?").bind(now - 7 * DAY),
-		env.DB.prepare("DELETE FROM boards WHERE t < ?").bind(now - 120 * DAY),
 	]);
+	// raw events two days after home has them, leaderboards for two weeks: home keeps both for good
+	await env.HIST.batch([
+		env.HIST.prepare("DELETE FROM chunks WHERE id <= ? AND t < ?").bind(acked, now - 2 * DAY),
+		env.HIST.prepare("DELETE FROM boards WHERE t < ?").bind(now - 14 * DAY),
+	]);
+	// still full: the leaderboards go back a week only
+	if (await overHist(env.DB)) await env.HIST.prepare("DELETE FROM boards WHERE t < ?").bind(now - 7 * DAY).run();
 	// near the size limit: the oldest games and players not seen in two months go
 	if (await overSize(env.DB)) {
 		await env.DB.batch([
@@ -857,8 +881,8 @@ const OFF_PAGE = `<!doctype html><meta charset="utf-8"><title>minellion stats</t
 
 export default {
 	async fetch(req: Request, raw: Env, ctx: ExecutionContext): Promise<Response> {
-		const tally: Tally = { rows: 0, size: 0 };
-		const env = { ...raw, DB: counting(raw.DB, tally) };
+		const tally: Tally = { rows: 0, size: 0, hist: 0 };
+		const env = { ...raw, DB: counting(raw.DB, tally), HIST: counting(raw.HIST, tally, "hist") };
 		try {
 			return await handle(req, env, ctx);
 		} finally {
@@ -867,8 +891,8 @@ export default {
 	},
 
 	async scheduled(_c: ScheduledController, raw: Env, ctx: ExecutionContext) {
-		const tally: Tally = { rows: 0, size: 0 };
-		const env = { ...raw, DB: counting(raw.DB, tally) };
+		const tally: Tally = { rows: 0, size: 0, hist: 0 };
+		const env = { ...raw, DB: counting(raw.DB, tally), HIST: counting(raw.HIST, tally, "hist") };
 		ctx.waitUntil(
 			(async () => {
 				if (!(await overWrites(env.DB))) await poll(env).catch((e) => console.error("poll", String(e)));

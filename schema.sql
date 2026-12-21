@@ -32,15 +32,6 @@ CREATE TABLE IF NOT EXISTS seats (
 );
 CREATE INDEX IF NOT EXISTS seats_device ON seats (device, t);
 
--- What the rooms saw, in the userscript's event shape, a batch per row. Home pulls these.
-CREATE TABLE IF NOT EXISTS chunks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session TEXT NOT NULL,
-    t INTEGER NOT NULL,
-    n INTEGER NOT NULL,
-    events TEXT NOT NULL
-);
-
 -- Each player's line from a finished game, enough for ratings without home.
 CREATE TABLE IF NOT EXISTS results (
     game TEXT NOT NULL,
@@ -60,12 +51,6 @@ CREATE TABLE IF NOT EXISTS results (
 );
 CREATE INDEX IF NOT EXISTS results_name ON results (name, t);
 CREATE INDEX IF NOT EXISTS results_t ON results (t);
-
--- The game's top 100, one row per poll that changed it.
-CREATE TABLE IF NOT EXISTS boards (
-    t INTEGER PRIMARY KEY,
-    rows TEXT NOT NULL
-);
 
 -- What home computed: kind 'player' keyed by lower case name, kind 'site' for site wide numbers.
 CREATE TABLE IF NOT EXISTS snapshots (

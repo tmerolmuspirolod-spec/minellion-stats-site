@@ -116,7 +116,7 @@ export class Room extends DurableObject<Env> {
 		this.buf = [];
 		this.lastFlush = Date.now();
 		try {
-			await this.env.DB.prepare("INSERT INTO chunks (session, t, n, events) VALUES (?, ?, ?, ?)")
+			await this.env.HIST.prepare("INSERT INTO chunks (session, t, n, events) VALUES (?, ?, ?, ?)")
 				.bind(this.session, Date.now(), events.length, JSON.stringify(events))
 				.run();
 		} catch (e) {

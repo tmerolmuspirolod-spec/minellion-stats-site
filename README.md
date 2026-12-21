@@ -1,15 +1,16 @@
 # minellion-stats-site
 
-The site on https://merolmuspi.dev. Leaderboard, players, games and stats for minellion.io. It runs on Cloudflare as one Worker with a D1 database and a Durable Object per room.
+The site on https://merolmuspi.dev. Leaderboard, players, games and stats for minellion.io. It runs on Cloudflare as one Worker with two D1 databases and a Durable Object per room.
 
-The userscript in [minellion-stats](../minellion-stats) sends the seat a player has in a game. A Room opens its own read only copy of that game's stream. Finished games go to `results`. The stream waits in `chunks` until home pulls it. Home pushes back games, player stats and older leaderboards.
+The userscript in [minellion-stats](../minellion-stats) sends the seat a player has in a game. A Room opens its own read only copy of that game's stream. Finished games go to `results`. The stream waits in `chunks` until home pulls it. `chunks` and the stored leaderboards are in the second database, `stats-hist`, and are kept 2 days after home has them and 14 days. Home pushes back games, player stats and older leaderboards.
 
 | Path | What |
 | --- | --- |
 | `src/index.ts` | The Worker: API, login, sync for home, the cron |
 | `src/room.ts` | A room: opens a seat's stream and follows it |
 | `public/` | The site |
-| `schema.sql` | The D1 tables |
+| `schema.sql` | The tables of the main database, `stats` |
+| `schema-hist.sql` | The tables of `stats-hist` |
 | `scripts/cf.sh` | Runs wrangler against the real account from `deploy.env` |
 | `scripts/db-pull.sh` | Copies the live database into the local one |
 | `scripts/client.sh` | Copies the userscript and zips the extension from the minellion-stats repo |
@@ -36,7 +37,7 @@ npm run deploy
 npm run db:remote
 ```
 
-`db:remote` puts `schema.sql` on the real database. `SYNC_KEY` is a Worker secret, the same as `MINELLION_EDGE_KEY` at home: `scripts/cf.sh secret put SYNC_KEY`.
+`db:remote` puts `schema.sql` and `schema-hist.sql` on the real databases. `SYNC_KEY` is a Worker secret, the same as `MINELLION_EDGE_KEY` at home: `scripts/cf.sh secret put SYNC_KEY`.
 
 `npm run off` takes the site down and `npm run on` brings it back. While off it still takes seats, polls and syncs with home.
 

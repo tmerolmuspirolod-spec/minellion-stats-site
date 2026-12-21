@@ -14,7 +14,10 @@
     // only these run the Worker: static files are served without it and cost nothing
     "run_worker_first": ["/api/*", "/login", "/img/*", "/skins/*", "/fonts/*", "/mc/*"]
   },
-  "d1_databases": [{ "binding": "DB", "database_name": "stats", "database_id": "local" }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "stats", "database_id": "local" },
+    { "binding": "HIST", "database_name": "stats-hist", "database_id": "local-hist" }
+  ],
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
   "triggers": { "crons": ["*/5 * * * *"] },
