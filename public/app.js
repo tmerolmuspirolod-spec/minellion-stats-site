@@ -260,12 +260,26 @@ async function showBoard() {
 }
 
 // Skipped in the ranked queue: kept in this browser only, never sent to the site. The extension
-// or userscript reads the list here and leaves a ranked match one of them is in before it starts.
+// or userscript has its own copy, which can be edited there too: whichever changed last wins.
+// It leaves a ranked match one of them is in before it starts.
 const SKIP = "skip";
 const skipped = () => { try { return new Set(JSON.parse(localStorage.getItem(SKIP) || "[]")); } catch { return new Set(); } };
 const isSkip = (name) => skipped().has(String(name).toLowerCase());
-const shareSkip = () => window.postMessage({ minellionSkip: [...skipped()] }, location.origin);
+const skipT = () => Number(localStorage.getItem("skip_t") || 0);
+const shareSkip = () => window.postMessage({ minellionSkip: [...skipped()], t: skipT() }, location.origin);
 shareSkip();
+// the extension's copy, when it changed after this one
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (e.source !== window || e.origin !== location.origin || !Array.isArray(d?.minellionSkipFrom) || !(d.t > skipT())) return;
+  try {
+    localStorage.setItem(SKIP, JSON.stringify(d.minellionSkipFrom.map((n) => String(n).toLowerCase())));
+    localStorage.setItem("skip_t", String(d.t));
+  } catch {}
+  const s = skipped();
+  for (const x of document.querySelectorAll("button[data-skip]")) x.classList.toggle("on", s.has(x.dataset.skip.toLowerCase()));
+  document.dispatchEvent(new CustomEvent("stars"));
+});
 const skipb = (name) => `<button class="skipb${isSkip(name) ? " on" : ""}" data-skip="${esc(name)}" title="Leave ranked matches with them before the game starts">Skip in queue</button>`;
 document.addEventListener("click", (e) => {
   const b = e.target.closest?.("button[data-skip]");
@@ -274,7 +288,7 @@ document.addEventListener("click", (e) => {
   e.stopPropagation();
   const s = skipped(), k = b.dataset.skip.toLowerCase();
   s.has(k) ? s.delete(k) : s.add(k);
-  try { localStorage.setItem(SKIP, JSON.stringify([...s])); } catch {}
+  try { localStorage.setItem(SKIP, JSON.stringify([...s])); localStorage.setItem("skip_t", String(Date.now())); } catch {}
   for (const x of document.querySelectorAll("button[data-skip]")) if (x.dataset.skip.toLowerCase() === k) x.classList.toggle("on", s.has(k));
   shareSkip();
   document.dispatchEvent(new CustomEvent("stars"));
