@@ -588,8 +588,7 @@ async function showRecords() {
         const side = note ? note(x) : x.t ? day(x.t) : "";
         return `<a class="rr${i === 0 ? " first" : ""}" href="${esc(href)}"><span class="px ${medal(i + 1)}">${i + 1}</span>${head(x.skin, i === 0 ? 32 : 22)}<span class="nm">${esc(x.name)}</span><span class="dim">${side ?? ""}</span><span class="rv">${val(x)}</span></a>`;
       }).join("") : `<div class="empty">Nothing yet.</div>`}</div>`;
-    }).join("")}</div>
-    ${FOOT}`;
+    }).join("")}</div>`;
   countUp(view);
 }
 
