@@ -344,6 +344,12 @@ table.turns .tn { margin: 0; }
 h1 .badge { margin: 0 10px 0 0; vertical-align: -1px; }
 h1 .badge svg { width: 28px; height: 20px; }
 
-/* Skip in queue on a player's page */
-.meta .skipb { padding: 2px 10px; font-size: 12px; color: var(--dim); }
-.meta .skipb.on { color: var(--red); border-color: var(--red); background: #2a1010; }
+/* Skip in queue on the Me page: a search to add from, the list beside it */
+.skip { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.skq input { width: 100%; box-sizing: border-box; }
+#skres, #skl { border: 1px solid var(--line); background: var(--panel); }
+#skres:empty { display: none; }
+.skr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; min-height: 26px; }
+.skr + .skr { border-top: 1px solid var(--line); }
+.skr button { padding: 2px 10px; font-size: 12px; }
+.skq #skres { margin-top: 6px; }

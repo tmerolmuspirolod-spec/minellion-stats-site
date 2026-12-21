@@ -276,23 +276,13 @@ window.addEventListener("message", (e) => {
     localStorage.setItem(SKIP, JSON.stringify(d.minellionSkipFrom.map((n) => String(n).toLowerCase())));
     localStorage.setItem("skip_t", String(d.t));
   } catch {}
-  const s = skipped();
-  for (const x of document.querySelectorAll("button[data-skip]")) x.classList.toggle("on", s.has(x.dataset.skip.toLowerCase()));
-  document.dispatchEvent(new CustomEvent("stars"));
+  skipList();
 });
-const skipb = (name) => `<button class="skipb${isSkip(name) ? " on" : ""}" data-skip="${esc(name)}" title="Leave ranked matches with them before the game starts">Skip in queue</button>`;
-document.addEventListener("click", (e) => {
-  const b = e.target.closest?.("button[data-skip]");
-  if (!b) return;
-  e.preventDefault();
-  e.stopPropagation();
-  const s = skipped(), k = b.dataset.skip.toLowerCase();
-  s.has(k) ? s.delete(k) : s.add(k);
-  try { localStorage.setItem(SKIP, JSON.stringify([...s])); localStorage.setItem("skip_t", String(Date.now())); } catch {}
-  for (const x of document.querySelectorAll("button[data-skip]")) if (x.dataset.skip.toLowerCase() === k) x.classList.toggle("on", s.has(k));
+const setSkip = (list) => {
+  try { localStorage.setItem(SKIP, JSON.stringify([...new Set(list.map((n) => String(n).toLowerCase()))])); localStorage.setItem("skip_t", String(Date.now())); } catch {}
   shareSkip();
-  document.dispatchEvent(new CustomEvent("stars"));
-}, true);
+  skipList();
+};
 
 // Players
 
@@ -346,22 +336,22 @@ async function showPlayers() {
   view.innerHTML = `<h1 class="px sh">Players</h1>
     <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search" value="${esc(q0)}" autocomplete="off" spellcheck="false">
       <select id="psort">${Object.entries(PSORT).map(([k, [l]]) => `<option value="${k}" ${k === psort ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><button id="pskip" class="${onlySkip ? "on" : ""}">Skipped</button><span class="note" id="pn"></span></div>
+      <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><span class="note" id="pn"></span></div>
     <div class="pgrid" id="pl"></div><div id="pmore"></div>`;
   let list = [], total = 0, q = q0, shown = 120, t, n = 0;
   const draw = () => {
-    const s = starred(), sk = skipped();
-    const rows = list.filter((p) => (!onlyStars || s.has(p.name.toLowerCase())) && (!onlySkip || sk.has(p.name.toLowerCase()))).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
-    $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : onlySkip ? `${fmt(rows.length)} skipped` : `${fmt(total)} players`;
+    const s = starred();
+    const rows = list.filter((p) => (!onlyStars || s.has(p.name.toLowerCase()))).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
+    $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : `${fmt(total)} players`;
     $("#pl").innerHTML = rows.slice(0, shown).map(pcard).join("")
-      || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : onlySkip ? "No one skipped. Press Skip in queue on a player's page." : "No one by that name."}</div>`;
+      || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : "No one by that name."}</div>`;
     $("#pmore").innerHTML = rows.length > shown ? `<button class="more">Show all ${fmt(rows.length)}</button>` : "";
     $(".more", $("#pmore"))?.addEventListener("click", () => { shown = Infinity; draw(); });
   };
   const load = async () => {
     const mine = ++n;
     // starred players come along even when they are not in the first 200
-    const names = [...new Set([...starred(), ...skipped()])].join(",");
+    const names = [...starred()].join(",");
     const v = await api(`/api/players?${new URLSearchParams({ ...(q ? { q } : {}), ...(names ? { names } : {}) })}`);
     if (mine !== n) return;
     list = v.rows;
@@ -378,13 +368,11 @@ async function showPlayers() {
   });
   $("#psort").addEventListener("change", (e) => { psort = e.target.value; draw(); });
   $("#pstars").addEventListener("click", () => { onlyStars = !onlyStars; $("#pstars").classList.toggle("on", onlyStars); draw(); });
-  $("#pskip").addEventListener("click", () => { onlySkip = !onlySkip; $("#pskip").classList.toggle("on", onlySkip); draw(); });
   onStars = () => { if ($("#pl")) draw(); };
   $("#pq").focus();
   await load();
 }
 let onStars = null;
-let onlySkip = false;
 document.addEventListener("stars", () => onStars?.());
 
 // Player
@@ -444,7 +432,6 @@ async function showPlayer(name) {
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
           ${p.streaks?.current >= 2 ? `<span class="hot">${p.streaks.current} wins in a row</span>` : ""}
-          ${skipb(p.name)}
         </div>
         ${held ? `<div class="helds">${held}</div>` : ""}
       </div>
@@ -706,7 +693,29 @@ async function showMe() {
     ${m.names.length ? `${m.names.length > 1 ? `<div class="mtabs">${m.names.map((n, i) => `<button data-n="${i}" class="${i === meAt ? "on" : ""}">${head(n.skin, 20)}<span>${esc(n.name)}</span></button>`).join("")}</div>` : ""}
     <div id="mcard"></div>` : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
     <h2>Starred</h2><div class="pgrid" id="mst"></div>
+    <h2>Skip in queue <span class="dim lc">ranked matches with them are left before they start, by the extension or userscript. Kept in this browser</span></h2>
+    <div class="skip"><div class="skq"><input id="skq" placeholder="Find a player" autocomplete="off" spellcheck="false"><div id="skres"></div></div><div id="skl"></div></div>
     <div class="toast" id="toast"></div>`;
+  let skT, skN = 0;
+  $("#skq").addEventListener("input", (e) => {
+    clearTimeout(skT);
+    const q = e.target.value.trim();
+    skT = setTimeout(async () => {
+      const mine = ++skN;
+      if (!q) return void ($("#skres").innerHTML = "");
+      const v = await api(`/api/players?${new URLSearchParams({ q })}`);
+      if (mine !== skN) return;
+      const s = skipped();
+      $("#skres").innerHTML = v.rows.slice(0, 8).map((p) => `<div class="skr">${who(p.name, p.skin)}${s.has(p.name.toLowerCase()) ? `<span class="dim">skipped</span>` : `<button data-add="${esc(p.name)}">Add</button>`}</div>`).join("")
+        || `<div class="skr dim">No one by that name.</div>`;
+    }, 200);
+  });
+  $("#skres").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-add]");
+    if (!b) return;
+    setSkip([...skipped(), b.dataset.add]);
+    b.replaceWith(Object.assign(document.createElement("span"), { className: "dim", textContent: "skipped" }));
+  });
   $("#out").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); route(); meIcon(); });
   view.querySelectorAll(".mtabs button").forEach((b) => b.addEventListener("click", () => {
     meAt = +b.dataset.n;
@@ -715,6 +724,7 @@ async function showMe() {
   }));
   if (m.names.length) card(m.names[meAt]);
   starredList();
+  skipList();
 }
 
 // one name's settings, saved as they change
@@ -831,6 +841,20 @@ function toast(text, bad = false) {
   t.className = `toast show ${bad ? "bad" : ""}`;
   clearTimeout(toastT);
   toastT = setTimeout(() => t.classList.remove("show"), 1400);
+}
+// the players skipped in the ranked queue, on the Me page
+async function skipList() {
+  const el = $("#skl");
+  if (!el) return;
+  const s = skipped();
+  if (!s.size) return void (el.innerHTML = `<div class="skr dim">No one yet.</div>`);
+  const v = await api(`/api/players?${new URLSearchParams({ names: [...s].join(",") })}`).catch(() => ({ rows: [] }));
+  const skin = new Map(v.rows.map((p) => [p.name.toLowerCase(), p]));
+  el.innerHTML = [...s].sort().map((n) => {
+    const p = skin.get(n);
+    return `<div class="skr">${who(p?.name ?? n, p?.skin)}<button data-rm="${esc(n)}">Remove</button></div>`;
+  }).join("");
+  el.querySelectorAll("button[data-rm]").forEach((b) => b.addEventListener("click", () => setSkip([...skipped()].filter((n) => n !== b.dataset.rm))));
 }
 async function starredList() {
   const s = starred();
