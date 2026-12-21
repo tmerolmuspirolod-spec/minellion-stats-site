@@ -694,7 +694,7 @@ async function showMe() {
     <div id="mcard"></div>` : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
     <h2>Starred</h2><div class="pgrid" id="mst"></div>
     <h2>Skip in queue <span class="dim lc">ranked matches with them are left before they start, by the extension or userscript. Kept in this browser</span></h2>
-    <div class="skip"><input id="skq" placeholder="Find a player" autocomplete="off" spellcheck="false"><span class="dim" id="skn"></span><div id="skres"></div><div id="skl"></div></div>
+    <div class="skip"><input id="skq" placeholder="Find a player" autocomplete="off" spellcheck="false"><div id="skres"></div><div id="skl"></div></div>
     <div class="toast" id="toast"></div>`;
   let skT, skN = 0;
   $("#skq").addEventListener("input", (e) => {
@@ -706,12 +706,16 @@ async function showMe() {
       const v = await api(`/api/players?${new URLSearchParams({ q })}`);
       if (mine !== skN) return;
       const s = skipped();
+      requestAnimationFrame(() => $("#skres").scrollIntoView({ block: "nearest", behavior: "smooth" }));
       $("#skres").innerHTML = v.rows.slice(0, 8).map((p) => `<div class="skr">${who(p.name, p.skin)}${s.has(p.name.toLowerCase()) ? `<span class="dim">skipped</span>` : `<button data-add="${esc(p.name)}">Add</button>`}</div>`).join("")
         || `<div class="skr dim">No one by that name.</div>`;
     }, 200);
   });
-  // all of it in view while searching
-  $("#skq").addEventListener("focus", () => $(".skip").scrollIntoView({ block: "nearest", behavior: "smooth" }));
+  // while searching the page keeps room below, so results coming and going do not move it
+  $("#skq").addEventListener("focus", () => $(".skip").classList.add("searching"));
+  $("#skq").addEventListener("blur", () => $(".skip").classList.remove("searching"));
+  // a click on a result keeps the search focused, so the page stays put under it
+  $("#skres").addEventListener("mousedown", (e) => e.preventDefault());
   $("#skres").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-add]");
     if (!b) return;
@@ -849,7 +853,6 @@ async function skipList() {
   const el = $("#skl");
   if (!el) return;
   const s = skipped();
-  $("#skn").textContent = s.size ? `${fmt(s.size)} skipped` : "";
   if (!s.size) return void (el.innerHTML = `<div class="skr dim">No one yet.</div>`);
   const v = await api(`/api/players?${new URLSearchParams({ names: [...s].join(",") })}`).catch(() => ({ rows: [] }));
   const skin = new Map(v.rows.map((p) => [p.name.toLowerCase(), p]));

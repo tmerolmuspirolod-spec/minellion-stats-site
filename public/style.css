@@ -344,11 +344,14 @@ table.turns .tn { margin: 0; }
 h1 .badge { margin: 0 10px 0 0; vertical-align: -1px; }
 h1 .badge svg { width: 28px; height: 20px; }
 
-/* Skip in queue on the Me page: a search to add from, the list beside it. Both keep one height,
-   so the page does not grow and shrink while searching */
-.skip { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; align-items: center; margin-bottom: 40px; }
+/* Skip in queue on the Me page: a search to add from, the list beside it */
+.skip { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 16px; align-items: start; margin-bottom: 40px; }
+.skip.searching { margin-bottom: 360px; }
 .skip input { width: 100%; box-sizing: border-box; }
-#skres, #skl { height: 316px; overflow-y: auto; border: 1px solid var(--line); background: var(--panel); align-self: stretch; }
-.skr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; min-height: 26px; border-bottom: 1px solid var(--line); }
-.skr.dim { border-bottom: 0; }
+#skres, #skl { max-height: 316px; overflow-y: auto; border: 1px solid var(--line); background: var(--panel); }
+#skres { grid-column: 1; }
+#skres:empty { display: none; }
+#skl { grid-column: 2; grid-row: 1 / span 2; }
+.skr { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 10px; min-height: 26px; }
+.skr + .skr { border-top: 1px solid var(--line); }
 .skr button { padding: 2px 10px; font-size: 12px; }
