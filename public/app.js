@@ -220,7 +220,7 @@ async function showBoard() {
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin, r.place === 1 ? "t6" : "")}${star(r.name)}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin, r.place === 1 ? "t6" : "")}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tierAt(r)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
