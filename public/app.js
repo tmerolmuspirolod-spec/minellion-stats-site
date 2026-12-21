@@ -707,7 +707,7 @@ async function showMe() {
       if (mine !== skN) return;
       const s = skipped();
       requestAnimationFrame(() => $("#skres").scrollIntoView({ block: "nearest", behavior: "smooth" }));
-      $("#skres").innerHTML = v.rows.slice(0, 8).map((p) => `<div class="skr">${who(p.name, p.skin)}${s.has(p.name.toLowerCase()) ? `<span class="dim">skipped</span>` : `<button data-add="${esc(p.name)}">Add</button>`}</div>`).join("")
+      $("#skres").innerHTML = v.rows.slice(0, 8).map((p) => `<div class="skr"><a href="${plink(p.name)}" target="_blank" rel="noopener">${who(p.name, p.skin)}</a>${s.has(p.name.toLowerCase()) ? `<span class="dim">skipped</span>` : `<button data-add="${esc(p.name)}">Add</button>`}</div>`).join("")
         || `<div class="skr dim">No one by that name.</div>`;
     }, 200);
   });
@@ -858,7 +858,7 @@ async function skipList() {
   const skin = new Map(v.rows.map((p) => [p.name.toLowerCase(), p]));
   el.innerHTML = [...s].sort().map((n) => {
     const p = skin.get(n);
-    return `<div class="skr">${who(p?.name ?? n, p?.skin)}<button data-rm="${esc(n)}">Remove</button></div>`;
+    return `<div class="skr"><a href="${plink(p?.name ?? n)}" target="_blank" rel="noopener">${who(p?.name ?? n, p?.skin)}</a><button data-rm="${esc(n)}">Remove</button></div>`;
   }).join("");
   el.querySelectorAll("button[data-rm]").forEach((b) => b.addEventListener("click", () => setSkip([...skipped()].filter((n) => n !== b.dataset.rm))));
 }
@@ -937,7 +937,7 @@ document.addEventListener("click", (e) => {
   if (e.ctrlKey || e.metaKey || e.button) return;
   const a = e.target.closest("a[href^='/']");
   if (a) {
-    if (a.hasAttribute("download") || /\.(js|zip)$/.test(a.getAttribute("href"))) return;
+    if (a.hasAttribute("download") || a.target === "_blank" || /\.(js|zip)$/.test(a.getAttribute("href"))) return;
     e.preventDefault();
     return go(a.getAttribute("href"));
   }
