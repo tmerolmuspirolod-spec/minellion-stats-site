@@ -76,6 +76,9 @@ async function drawHead(id, skin) {
   for (let i = 0; i < d.length; i += 4) if (d[i + 3] < 255 || d[i] !== d[0] || d[i + 1] !== d[1] || d[i + 2] !== d[2]) { solid = false; break; }
   if (!solid) g.drawImage(t, 0, 0);
 }
+// the game's badges on a leaderboard row: youtube is a red play mark
+const BADGE = { youtube: ["YouTube", `<svg viewBox="0 0 14 10" shape-rendering="crispEdges"><rect width="14" height="10" fill="#e33"/><path d="M5 2.5v5l4.5-2.5z" fill="#fff"/></svg>`] };
+const badges = (list) => (list ?? []).filter((b) => BADGE[b]).map((b) => `<span class="badge" title="${BADGE[b][0]}">${BADGE[b][1]}</span>`).join("");
 const who = (name, skin, cls = "") => `<span class="who">${head(skin)}<span class="nm${cls ? " " + cls : ""}">${esc(name)}</span></span>`;
 
 // Tables: every column sorts on a click, numbers biggest first, names from A.
@@ -220,7 +223,7 @@ async function showBoard() {
 
   const lb = table($("#lb"), b.rows, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (r) => `${r.place}${r.was ? arrow(r.was.place - r.place) : b.since ? '<span class="mv good">new</span>' : ""}` },
-    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin, r.place === 1 ? "t6" : "")}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
+    { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => `${who(r.name, r.skin, r.place === 1 ? "t6" : "")}${badges(r.badges)}${playing.has(r.name) ? `<span class="live" title="last game ${ago(playing.get(r.name).last)}">playing</span>` : ""}` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tierAt(r)}">${fmt(r.rating)}</span>` },
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
@@ -399,7 +402,7 @@ async function showPlayer(name) {
     <div class="hero">
       ${head(p.skin, 88)}
       <div>
-        <h1 class="px sh">${esc(p.name)} ${star(p.name)}</h1>
+        <h1 class="px sh">${esc(p.name)} ${badges(p.board?.badges)}${star(p.name)}</h1>
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}

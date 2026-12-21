@@ -337,3 +337,9 @@ table.turns .tn { margin: 0; }
 .mtiles > button.drag { position: relative; z-index: 2; outline: 1px solid var(--accent); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6); }
 #pstars { display: inline-flex; align-items: center; gap: 8px; }
 #pstars .pstar { vertical-align: 0; }
+
+/* the game's badges after a name */
+.badge { display: inline-flex; vertical-align: middle; margin-left: 6px; }
+.badge svg { width: 14px; height: 10px; }
+h1 .badge { margin: 0 10px 0 0; vertical-align: 4px; }
+h1 .badge svg { width: 28px; height: 20px; }
