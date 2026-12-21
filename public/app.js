@@ -357,6 +357,36 @@ async function showPlayer(name) {
   const seen = r.filter((x) => !x.board).length;
   const s = p.stats;
   const ty = p.typing;
+  const has = (k) => s && s[k] != null;
+  const T = s ? {
+    games: has("games") && tile("Games", fmt(s.games), s.ranked ? `${fmt(s.ranked)} ranked` : ""),
+    wins: has("wins") && tile("Wins", fmt(s.wins), has("games") ? pct(s.wins, s.games) : ""),
+    streak: p.streaks?.best != null && tile("Win streak", fmt(p.streaks.current), p.streaks.best ? `best ${fmt(p.streaks.best)}${p.streaks.best_t ? `, ${day(p.streaks.best_t)}` : ""}` : ""),
+    day: p.streaks?.day_wins != null && tile("Best day", fmt(p.streaks.day_wins), `wins on ${day(Date.parse(p.streaks.day_wins_date))}`),
+    avg_place: has("avg_place") && tile("Average place", fmt(s.avg_place, 2), s.avg_players ? `of ${fmt(s.avg_players, 1)}` : ""),
+    passed: has("passes") && tile("Passed", pct(s.passes, s.turns), `${fmt(s.turns)} turns`),
+    booms: has("booms") && tile("Blown up", fmt(s.booms), pct(s.booms, s.turns)),
+    reaction: has("reaction") && tile("Reaction", secs(s.reaction), "to the first key"),
+    answer: has("answer_time") && tile("Answer time", secs(s.answer_time), "on a pass"),
+    points: (has("avg_points") || has("best_points")) && tile("Points", fmt(s.avg_points, 1), s.best_points ? `best ${fmt(s.best_points)}` : "per answer"),
+    rejected: has("rejects") && tile("Rejected", fmt(s.rejects), s.turns ? `${fmt(s.rejects / s.turns, 2)} a turn` : ""),
+    spares: has("spares") && tile("Hearts from XP", fmt(s.spares)),
+    chat: has("chats") && tile("Chat", s.games ? fmt(s.chats / s.games, 1) : "-", `lines a game, ${fmt(s.chats)} in all`),
+    typing: p.show.typing && ty && tile("Typing", `${fmt(ty.wpm)}<small> wpm</small>`, `${fmt(ty.cps, 1)} keys a second`),
+  } : {};
+  const tiles = (p.tile_order ?? TILES.map(([k]) => k)).map((k) => T[k]).filter(Boolean);
+  const parts = {
+    rating: p.show.rating ? `<h2>Rating</h2>${r.length > 1 ? `<div class="chart" id="chart"></div>` : `<div class="empty">The graph starts after two ranked games or two leaderboards.</div>`}` : "",
+    stats: tiles.length ? `<h2>Stats</h2><div class="tiles">${tiles.join("")}</div>` : "",
+    matches: p.games || p.opponents ? `<div class="two">
+      ${p.games ? `<div><h2>Games</h2><div id="games"></div></div>` : ""}
+      ${p.opponents ? `<div><h2>Head to head</h2><div id="opp"></div></div>` : ""}
+    </div>` : "",
+  };
+  const held = (p.held ?? []).map((h) => {
+    const rec = REC.find((x) => x[0] === h.k);
+    return rec ? `<a class="held ${h.place === 1 ? "first" : ""}" href="/records"><span class="px ${medal(h.place)}">#${h.place}</span> ${rec[1]}</a>` : "";
+  }).join("");
   view.innerHTML = `
     <div class="hero">
       ${head(p.skin, 88)}
@@ -365,29 +395,14 @@ async function showPlayer(name) {
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
+          ${p.streaks?.current >= 2 ? `<span class="hot">${p.streaks.current} wins in a row</span>` : ""}
         </div>
+        ${held ? `<div class="helds">${held}</div>` : ""}
       </div>
       <div class="big"><div class="v px sh ${tier(now)}">${fmt(now)}</div><div class="k">${best != null && best > now ? `best ${fmt(best)}` : "rating"}</div></div>
     </div>
-    ${p.show.rating ? `<h2>Rating</h2>${r.length > 1 ? `<div class="chart" id="chart"></div>` : `<div class="empty">The graph starts after two ranked games or two leaderboards.</div>`}` : ""}
-    ${s ? `<h2>Stats</h2><div class="tiles">
-      ${tile("Games", fmt(s.games), s.ranked ? `${fmt(s.ranked)} ranked` : "")}
-      ${tile("Wins", fmt(s.wins), pct(s.wins, s.games))}
-      ${tile("Average place", fmt(s.avg_place, 2), s.avg_players ? `of ${fmt(s.avg_players, 1)}` : "")}
-      ${tile("Passed", pct(s.passes, s.turns), `${fmt(s.turns)} turns`)}
-      ${tile("Blown up", fmt(s.booms), pct(s.booms, s.turns))}
-      ${tile("Reaction", secs(s.reaction), "to the first key")}
-      ${tile("Answer time", secs(s.answer_time), "on a pass")}
-      ${tile("Points", fmt(s.avg_points, 1), s.best_points ? `best ${fmt(s.best_points)}` : "per answer")}
-      ${tile("Rejected", fmt(s.rejects), s.turns ? `${fmt(s.rejects / s.turns, 2)} a turn` : "")}
-      ${tile("Hearts from XP", s.spares != null ? fmt(s.spares) : "-")}
-      ${tile("Chat", s.chats != null && s.games ? fmt(s.chats / s.games, 1) : "-", s.chats != null ? `lines a game, ${fmt(s.chats)} in all` : "")}
-      ${p.show.typing ? tile("Typing", ty ? `${fmt(ty.wpm)}<small> wpm</small>` : "-", ty ? `${fmt(ty.cps, 1)} keys a second` : "not enough turns") : ""}
-    </div>` : ""}
-    <div class="two">
-      ${p.games ? `<div><h2>Games</h2><div id="games"></div></div>` : ""}
-      ${p.opponents ? `<div><h2>Head to head</h2><div id="opp"></div></div>` : ""}
-    </div>`;
+    ${(p.order ?? ["rating", "stats", "matches"]).map((k) => parts[k] ?? "").join("")}`;
+  countUp(view);
   if (p.show.rating && r.length > 1) {
     let range = r.length > 50 ? 50 : 0;
     const draw = () => {
@@ -422,6 +437,8 @@ async function showPlayer(name) {
 // Game
 
 const OUT = { won: "Won", died: "Out", left: "Left" };
+const medal = (place) => (place >= 1 && place <= 3 ? `m${place}` : "");
+const TURN = { pass: "passed", boom: "blown up", out: "lost the last heart" };
 async function showGame(id) {
   let g;
   try {
@@ -434,39 +451,133 @@ async function showGame(id) {
   const players = g.players;
   const st = g.settings ?? {};
   const rounds = g.rounds ?? [];
+  const turns = g.turns ?? [];
   const winner = players.find((p) => p.place === 1);
   const length = g.started && g.ended ? g.ended - g.started : null;
+  const name = (p) => (p.link ? `<a href="${plink(p.name)}">${esc(p.name)}</a>` : esc(p.name));
+  // each player's turns, passes, answer time and points, from the turns
+  const mine = players.map(() => ({ turns: 0, passes: 0, ms: 0, timed: 0, points: 0, scored: false, out: null }));
+  turns.forEach((row, r) =>
+    row.forEach(([i, res, ms, pts]) => {
+      const m = mine[i];
+      if (!m) return;
+      m.turns++;
+      if (res === "pass") {
+        m.passes++;
+        if (ms != null) { m.ms += ms; m.timed++; }
+      }
+      if (pts != null) { m.points += pts; m.scored = true; }
+      if (res === "out") m.out = r;
+    }),
+  );
+  players.forEach((p, i) => Object.assign(p, { turns: mine[i].turns, passes: mine[i].passes, avg: mine[i].timed ? mine[i].ms / mine[i].timed : null, points: mine[i].scored ? mine[i].points : null }));
+  const top = (f, min = 0) => players.filter((p) => f(p) != null && f(p) > min).sort((a, b) => f(b) - f(a))[0];
+  const most = top((p) => p.passes);
+  const pts = top((p) => p.points);
+  const quick = players.filter((p) => p.avg != null && p.passes >= 3).sort((a, b) => a.avg - b.avg)[0];
+  const busiest = turns.reduce((b, row, r) => (row.length > (turns[b]?.length ?? 0) ? r : b), 0);
+  const hl = (k, p, sub) => `<div><div class="k">${k}</div>${p ? `<div class="v">${who(p.name, p.skin)}</div><div class="dim">${sub}</div>` : `<div class="v dim">-</div>`}</div>`;
+  const rated = players.some((p) => p.rating != null);
+  const hearts = players.some((p) => p.lives);
+  const second = players.find((p) => p.place === 2), third = players.find((p) => p.place === 3);
   view.innerHTML = `
     <div class="hero game">
       ${winner ? head(winner.skin, 72) : ""}
       <div>
         <div class="dim">${g.ranked ? '<span class="chip ranked">ranked</span>' : '<span class="chip">party</span>'} ${g.code ? `<span class="px">${esc(g.code)}</span>` : ""} · ${g.ended ? when(g.ended) : ""}</div>
-        <h1 class="px sh">${winner ? `${winner.link ? `<a href="${plink(winner.name)}">${esc(winner.name)}</a>` : esc(winner.name)} won` : "No winner"}</h1>
+        <h1 class="px sh">${winner ? `${name(winner)} won` : "No winner"}</h1>
         <div class="meta">
           <span>${players.length} players</span>
           ${rounds.length ? `<span>${rounds.length} rounds</span>` : ""}
           ${length ? `<span>${Math.max(1, Math.round(length / 60000))} min</span>` : ""}
-          ${st.hearts ? `<span>${st.hearts} hearts</span>` : ""}
+          ${st.hearts ? `<span>${st.hearts} ${st.hearts === 1 ? "heart" : "hearts"} each</span>` : ""}
         </div>
       </div>
+      ${second ? `<div class="podlist">${[second, third].filter(Boolean).map((p) => `<div><span class="px ${medal(p.place)}">${p.place}</span>${head(p.skin, 22)}<span>${name(p)}</span></div>`).join("")}</div>` : ""}
     </div>
+    ${turns.length ? `<div class="hl">
+      ${hl("Most passes", most, most && `${fmt(most.passes)} of ${fmt(most.turns)} turns`)}
+      ${hl("Most points", pts, pts && `${fmt(pts.points)} points`)}
+      ${hl("Fastest answers", quick, quick && `${secs(quick.avg)} on average`)}
+      <div><div class="k">Longest round</div><div class="v px">${rounds[busiest] ?? busiest + 1}</div><div class="dim">${fmt(turns[busiest]?.length)} turns</div></div>
+    </div>` : ""}
     <h2>Places</h2><div id="places"></div>
-    ${g.turns?.length ? `<h2>Turns</h2><div class="board scroll"><table class="turns">
+    ${turns.length ? `<h2>Turns <span class="legend lc"><i class="tn pass"></i>passed <i class="tn boom"></i>blown up <i class="tn out"></i>lost the last heart</span></h2>
+    <div class="board scroll"><table class="turns">
       <thead><tr><th>Player</th>${rounds.map((r, i) => `<th class="c">${r ?? i + 1}</th>`).join("")}</tr></thead>
-      <tbody>${players.map((p, i) => `<tr class="plain"><td>${who(p.name, p.skin)}</td>${g.turns.map((row) => {
-        const mine = row.filter((t) => t[0] === i);
-        return `<td class="c">${mine.map(([, res, ms, pts]) => `<i class="tn ${res || "none"}" title="${esc(`${res || "?"}${ms != null ? ` in ${secs(ms)}` : ""}${pts != null ? `, ${pts} points` : ""}`)}"></i>`).join("")}</td>`;
+      <tbody>${players.map((p, i) => `<tr class="plain"><td class="pn">${who(p.name, p.skin)}</td>${turns.map((row, r) => {
+        const cells = row.filter((t) => t[0] === i);
+        const gone = mine[i].out != null ? r > mine[i].out : p.last_round != null && r >= p.last_round;
+        const slots = Math.max(1, ...players.map((_, j) => row.filter((t) => t[0] === j).length));
+        return `<td class="c${gone ? " gone" : ""}"><span class="slots" style="width:${slots * 12}px">${cells.map(([, res, ms, pt]) => `<i class="tn ${res || "none"}" title="${esc(`Round ${rounds[r] ?? r + 1}: ${TURN[res] ?? "?"}${ms != null ? ` in ${secs(ms)}` : ""}${pt != null ? `, ${pt} points` : ""}`)}"></i>`).join("")}</span></td>`;
       }).join("")}</tr>`).join("")}</tbody>
-    </table></div>
-    <div class="legend dim"><i class="tn pass"></i> passed <i class="tn boom"></i> blown up <i class="tn out"></i> lost the last heart</div>` : ""}`;
+    </table></div>` : ""}`;
   table($("#places"), players, [
-    { k: "place", label: "#", cls: "pl px", desc: false },
+    { k: "place", label: "#", cls: "pl px", desc: false, html: (p) => `<span class="${medal(p.place)}">${p.place ?? "-"}</span>` },
     { k: "name", label: "Player", v: (p) => p.name.toLowerCase(), html: (p) => who(p.name, p.skin) },
-    { k: "out", label: "", v: (p) => p.out ?? "", html: (p) => `<span class="${p.out === "won" ? "acc" : "dim"}">${OUT[p.out] ?? ""}${p.out !== "won" && p.last_round ? ` in round ${p.last_round}` : ""}</span>` },
-    { k: "lives", label: "Hearts", n: true, html: (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.max(0, Math.min(p.lives, 10)))}</span>` : "") },
-    { k: "rating", label: "Rating", n: true, html: (p) => (p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : "") },
-    { k: "delta", label: "Change", n: true, html: (p) => up(p.delta) },
+    { k: "out", label: "Result", v: (p) => p.place ?? 99, desc: false, html: (p) => `<span class="${p.out === "won" ? "acc" : "dim"}">${OUT[p.out] ?? ""}${p.out !== "won" && p.last_round ? ` in round ${p.last_round}` : ""}</span>` },
+    ...(hearts ? [{ k: "lives", label: "Hearts left", n: true, html: (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.max(0, Math.min(p.lives, 10)))}</span>` : "") }] : []),
+    ...(turns.length ? [
+      { k: "passes", label: "Passed", n: true, html: (p) => (p.turns ? `${fmt(p.passes)}<span class="dim"> / ${fmt(p.turns)}</span>` : "") },
+      { k: "avg", label: "Answer time", n: true, desc: false, html: (p) => (p.avg != null ? secs(p.avg) : "") },
+      { k: "points", label: "Points", n: true, html: (p) => (p.points != null ? fmt(p.points) : "") },
+    ] : []),
+    ...(rated ? [
+      { k: "rating", label: "Rating", n: true, html: (p) => (p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : "") },
+      { k: "delta", label: "Change", n: true, html: (p) => up(p.delta) },
+    ] : []),
   ], { name: "places", sort: "place", desc: false, href: (p) => p.link && plink(p.name) });
+}
+
+// Numbers count up from zero when a page opens: anything whose text is only a number.
+function countUp(root) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const els = [...root.querySelectorAll(".strip .v, .tile .v, .hero .big .v, .rr.first .rv")].filter((el) => el.children.length === 0 || (el.children.length === 1 && el.firstElementChild.matches("span.px")));
+  for (const el of els) {
+    const t = el.children.length ? el.firstElementChild : el;
+    const m = /^([+]?)([\d,]+)$/.exec(t.textContent.trim());
+    if (!m) continue;
+    const to = Number(m[2].replace(/,/g, ""));
+    if (to < 10) continue;
+    const start = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - start) / 700);
+      t.textContent = m[1] + fmt(Math.round(to * (1 - (1 - k) ** 3)));
+      if (k < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
+}
+
+// Records
+
+const REC = [
+  ["peak", "Highest rating", "on the leaderboard", (r) => `<span class="px ${tier(r.v)}">${fmt(r.v)}</span>`],
+  ["streak", "Longest win streak", "wins in a row", (r) => fmt(r.v)],
+  ["day", "Most wins in a day", "UTC days", (r) => fmt(r.v), (r) => (r.date ? day(Date.parse(r.date)) : "")],
+  ["wins", "Most wins", "games seen here", (r) => fmt(r.v), (r) => `${pct(r.wins, r.games)} of ${fmt(r.games)}`],
+  ["games", "Most games", "games seen here", (r) => fmt(r.v), (r) => `${fmt(r.wins)} wins`],
+  ["gain", "Biggest rating gain", "in one ranked game", (r) => `<span class="good">+${fmt(r.v)}</span>`],
+  ["points", "Most points", "in one game", (r) => fmt(r.v)],
+  ["longest", "Longest game won", "rounds", (r) => fmt(r.v)],
+  ["average", "Fastest answers", "on average, 100 passes or more", (r) => secs(r.v), (r) => `${fmt(r.n)} passes`],
+];
+async function showRecords() {
+  const n = routeN;
+  const r = await api("/api/records");
+  if (n !== routeN) return;
+  view.innerHTML = `
+    <div class="tools"><h1 class="px sh">Records</h1>${r.t ? `<span class="note">updated ${ago(r.t)}</span>` : ""}</div>
+    <div class="recs">${REC.map(([k, title, sub, val, note]) => {
+      const list = r[k] ?? [];
+      return `<div class="rec"><div class="rh"><span>${title}</span><span class="dim">${sub}</span></div>${list.length ? list.map((x, i) => {
+        const href = x.game ? glink(x.game) : plink(x.name);
+        const side = note ? note(x) : x.t ? day(x.t) : "";
+        return `<a class="rr${i === 0 ? " first" : ""}" href="${esc(href)}"><span class="px ${medal(i + 1)}">${i + 1}</span>${head(x.skin, i === 0 ? 32 : 22)}<span class="nm">${esc(x.name)}</span><span class="dim">${side ?? ""}</span><span class="rv">${val(x)}</span></a>`;
+      }).join("") : `<div class="empty">Nothing yet.</div>`}</div>`;
+    }).join("")}</div>
+    ${FOOT}`;
+  countUp(view);
 }
 
 // Global
@@ -504,6 +615,7 @@ async function showGlobal() {
       <div><h2>Daily puzzle</h2>${g.daily.length ? bars(g.daily.map((d) => ({ label: d.date ? d.date.slice(5) : d.day, v: d.players })), (b) => `${b.label} · ${fmt(b.v)} players`) : `<div class="empty">Nothing yet.</div>`}</div>
     </div>
     ${FOOT}`;
+  countUp(view);
   if (g.series.length > 1)
     chart($("#online"), g.series.map((x) => ({ ...x, v: x.peak ?? 0 })), {
       id: "o",
@@ -514,13 +626,13 @@ async function showGlobal() {
 
 // Me
 
-const SHOW = [
-  ["rating", "Rating graph"],
-  ["stats", "Stats"],
-  ["games", "Games"],
-  ["opponents", "Head to head"],
-  ["typing", "Typing speed"],
+const TILES = [
+  ["games", "Games"], ["wins", "Wins"], ["streak", "Win streak"], ["day", "Best day"], ["avg_place", "Average place"], ["passed", "Passed"],
+  ["booms", "Blown up"], ["reaction", "Reaction"], ["answer", "Answer time"], ["points", "Points"], ["rejected", "Rejected"], ["spares", "Hearts from XP"],
+  ["chat", "Chat"], ["typing", "Typing"],
 ];
+const SECTION = { rating: "Rating graph", stats: "Stats", matches: "Games and head to head" };
+let meAt = 0;
 async function showMe() {
   const m = await api("/api/me");
   const expired = new URLSearchParams(location.search).has("expired");
@@ -531,63 +643,138 @@ async function showMe() {
     return;
   }
   const sent = m.sent.week ? `This browser sent ${fmt(m.sent.week)} ${m.sent.week === 1 ? "game" : "games"} this week, the last ${ago(m.sent.last)}.` : "This browser sent no games this week.";
-  view.innerHTML = `<div class="tools"><h1 class="px sh">Me</h1><button id="out" style="margin-left:auto">Sign out</button></div>
-    <p class="dim" style="margin:-4px 0 16px">${sent}</p>
-    ${m.names.length ? m.names.map((n, i) => {
-      const p = n.player, b = n.board;
-      return `<div class="card me" data-i="${i}">
-      <div class="row">${head(n.skin, 48)}
-        <div class="grow"><a class="px sh" style="font-size:18px" href="${plink(n.name)}">${esc(n.name)}</a>
-          <div class="dim">${p ? `${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}${p.last ? ` · last seen ${ago(p.last)}` : ""}` : "No games yet"}</div></div>
-        ${b ? `<div class="side"><span class="px ${tier(b.rating)}" style="font-size:22px">${fmt(b.rating)}</span><span class="dim">#${b.place} on the leaderboard</span></div>`
-          : p?.rating != null ? `<div class="side"><span class="px ${tier(p.rating)}" style="font-size:22px">${fmt(p.rating)}</span></div>` : ""}
-      </div>
-      <div class="opts">
-        <label class="tog"><input type="checkbox" data-hidden ${n.hidden ? "checked" : ""}> Hide my page</label>
-        <div class="row shows">${SHOW.map(([k, l]) => `<label class="tog"><input type="checkbox" data-k="${k}" ${n.show[k] ? "checked" : ""}> ${l}</label>`).join("")}</div>
-        <div class="row"><span class="dim" data-saved></span><button data-rm style="margin-left:auto">Remove</button><a class="acc" href="${plink(n.name)}">Open my page</a></div>
-      </div>
-    </div>`;
-    }).join("") : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
-    <h2>Starred</h2><div class="pgrid" id="mst"></div>`;
+  meAt = Math.min(meAt, Math.max(0, m.names.length - 1));
+  view.innerHTML = `<div class="tools"><h1 class="px sh">Me</h1><span class="dim">${sent}</span><button id="out" style="margin-left:auto">Sign out</button></div>
+    ${m.names.length ? `${m.names.length > 1 ? `<div class="mtabs">${m.names.map((n, i) => `<button data-n="${i}" class="${i === meAt ? "on" : ""}">${head(n.skin, 20)}<span>${esc(n.name)}</span></button>`).join("")}</div>` : ""}
+    <div id="mcard"></div>` : `<div class="empty">Play a game with the userscript or extension on and your name shows up here.</div>`}
+    <h2>Starred</h2><div class="pgrid" id="mst"></div>
+    <div class="toast" id="toast"></div>`;
   $("#out").addEventListener("click", async () => { await api("/api/logout", { method: "POST" }); route(); meIcon(); });
-  view.querySelectorAll(".card").forEach((card) => {
-    const n = m.names[+card.dataset.i];
-    const shows = card.querySelector(".shows");
-    const dim = () => shows.classList.toggle("off", card.querySelector("[data-hidden]").checked);
-    dim();
-    // a name played by mistake: gone from this list until it plays from this browser again
-    const rm = card.querySelector("[data-rm]");
-    rm.addEventListener("click", async () => {
-      if (!rm.dataset.sure) {
-        rm.dataset.sure = "1";
-        rm.textContent = "Press again to remove";
-        return;
+  view.querySelectorAll(".mtabs button").forEach((b) => b.addEventListener("click", () => {
+    meAt = +b.dataset.n;
+    view.querySelectorAll(".mtabs button").forEach((x) => x.classList.toggle("on", x === b));
+    card(m.names[meAt]);
+  }));
+  if (m.names.length) card(m.names[meAt]);
+  starredList();
+}
+
+// one name's settings, saved as they change
+function card(n) {
+  const el = $("#mcard");
+  const st = { hidden: n.hidden, show: { ...n.show }, tiles: { ...n.tiles }, held: n.held, order: [...(n.order ?? Object.keys(SECTION))], tile_order: [...(n.tile_order ?? TILES.map(([k]) => k))] };
+  const p = n.player, b = n.board;
+  // a part of the page to click on or off, drawn like the stat tiles
+  const blk = (on, attr, label, sub) => `<button class="blk ${on ? "on" : ""}" ${attr}><span>${label}</span><span class="dim">${on ? sub : "hidden"}</span></button>`;
+  const draw = () => {
+    const off = st.hidden;
+    // the page from top to bottom: each part as it sits there, dragged anywhere to move it
+    const sec = (k, i) => {
+      const parts = k === "matches"
+        ? blk(st.show.games, 'data-s="games"', "Games", "your last 100") + blk(st.show.opponents, 'data-s="opponents"', "Head to head", "who you beat")
+        : k === "rating" ? blk(st.show.rating, 'data-s="rating"', "Rating graph", "over your ranked games")
+        : blk(st.show.stats, 'data-s="stats"', "Stats", "the tiles below");
+      return `<div class="lrow ${k}" data-k="${k}">${parts}<div class="grip" title="Drag to move"></div></div>`;
+    };
+    const tileOn = (k) => (k === "typing" ? st.show.typing : st.tiles[k]);
+    const shown = TILES.filter(([k]) => tileOn(k)).length;
+    el.innerHTML = `<div class="mcard ${off ? "off" : ""}">
+      <div class="mtop">${head(n.skin, 56)}
+        <div class="grow"><a class="px sh" style="font-size:22px" href="${plink(n.name)}">${esc(n.name)}</a>
+          <div class="dim">${p ? `${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}${p.last ? ` · last seen ${ago(p.last)}` : ""}` : "No games yet"}</div></div>
+        ${b ? `<div class="side"><span class="px ${tier(b.rating)}" style="font-size:24px">${fmt(b.rating)}</span><span class="dim">#${b.place} on the leaderboard</span></div>` : ""}
+      </div>
+      <div class="mrow"><div class="mk">Page</div><div class="seg"><button data-vis="0" class="${off ? "" : "on"}">Visible</button><button data-vis="1" class="${off ? "on" : ""}">Hidden</button></div>
+        <a class="acc" href="${plink(n.name)}">Open my page</a></div>
+      <div class="mbody">
+        <div class="mrow top"><div class="mk">My page<div class="dim">top to bottom</div></div><div class="grow"><div class="lay">${st.order.map(sec).join("")}</div></div></div>
+        <div class="mrow top"><div class="mk">Stats<div class="dim">${shown} shown</div></div><div class="grow"><div class="mtiles">${st.tile_order.map((k) => `<button data-t="${k}" data-k="${k}" class="${tileOn(k) ? "on" : ""}">${TILES.find((x) => x[0] === k)?.[1] ?? k}</button>`).join("")}</div></div></div>
+        <div class="mrow top"><div class="mk">Records</div><div class="grow"><div class="lay two-up">
+          ${blk(st.show.records, 'data-s="records"', "On the Records page", "your name can be in its lists")}
+          ${blk(st.held, "data-held", "Badges on my page", "the records you hold, under your name")}
+        </div></div></div>
+      </div>
+      <div class="mrow end"><span class="dim">Removing takes the name off this browser. It comes back when you play as it here again.</span><button data-rm>Remove</button></div>
+    </div>`;
+  };
+  const save = async () => {
+    draw();
+    try {
+      await api("/api/me", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n.name, ...st }) });
+      Object.assign(n, st, { show: { ...st.show }, tiles: { ...st.tiles }, order: [...st.order], tile_order: [...st.tile_order] });
+      toast("Saved");
+    } catch (e) {
+      toast(e.message, true);
+    }
+  };
+  // dragging a part: past a few pixels it follows the pointer and the others make room, and
+  // the click that ends it does not toggle anything
+  let dragged = false;
+  el.onpointerdown = (e) => {
+    if (e.button !== 0) return;
+    const item = e.target.closest(".lrow, .mtiles > button");
+    if (!item) return;
+    const box = item.parentElement, x0 = e.clientX, y0 = e.clientY;
+    const key = box.classList.contains("mtiles") ? "tile_order" : "order";
+    let on = false;
+    const move = (ev) => {
+      if (!on) {
+        if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+        on = true;
+        item.classList.add("drag");
       }
+      ev.preventDefault();
+      // the one under the pointer takes its place: before it when it is earlier, after when later
+      const list = [...box.children];
+      const over = list.find((r) => { const b = r.getBoundingClientRect(); return r !== item && ev.clientX >= b.left && ev.clientX < b.right && ev.clientY >= b.top && ev.clientY < b.bottom; });
+      if (!over) return;
+      box.insertBefore(item, list.indexOf(over) < list.indexOf(item) ? over : over.nextElementSibling);
+    };
+    const up = () => {
+      removeEventListener("pointermove", move);
+      removeEventListener("pointerup", up);
+      if (!on) return;
+      dragged = true;
+      setTimeout(() => (dragged = false));
+      item.classList.remove("drag");
+      const order = [...box.children].map((r) => r.dataset.k);
+      if (order.join() !== st[key].join()) { st[key] = order; save(); }
+    };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", up);
+  };
+  el.onclick = async (e) => {
+    if (dragged) return;
+    const t = e.target.closest("button");
+    if (!t) return;
+    const d = t.dataset;
+    if (d.vis != null) st.hidden = d.vis === "1";
+    else if (d.s) st.show[d.s] = !st.show[d.s];
+    else if (d.t) d.t === "typing" ? (st.show.typing = !st.show.typing) : (st.tiles[d.t] = !st.tiles[d.t]);
+    else if ("held" in d) st.held = !st.held;
+    else if ("rm" in d) {
+      if (!t.dataset.sure) { t.dataset.sure = "1"; t.textContent = "Press again to remove"; return; }
       try {
         await api("/api/me", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n.name, remove: true }) });
+        meAt = 0;
         route();
-      } catch (e) {
-        const saved = card.querySelector("[data-saved]");
-        saved.textContent = e.message;
-        saved.className = "bad";
-      }
-    });
-    card.addEventListener("change", async () => {
-      dim();
-      const show = Object.fromEntries([...card.querySelectorAll("[data-k]")].map((c) => [c.dataset.k, c.checked]));
-      const hidden = card.querySelector("[data-hidden]").checked;
-      const saved = card.querySelector("[data-saved]");
-      try {
-        await api("/api/me", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n.name, hidden, show }) });
-        saved.textContent = "saved";
-        saved.className = "good";
-      } catch (e) {
-        saved.textContent = e.message;
-        saved.className = "bad";
-      }
-    });
-  });
+      } catch (err) { toast(err.message, true); }
+      return;
+    } else return;
+    save();
+  };
+  draw();
+}
+let toastT;
+function toast(text, bad = false) {
+  const t = $("#toast");
+  if (!t) return;
+  t.textContent = text;
+  t.className = `toast show ${bad ? "bad" : ""}`;
+  clearTimeout(toastT);
+  toastT = setTimeout(() => t.classList.remove("show"), 1400);
+}
+async function starredList() {
   const s = starred();
   if (!s.size) {
     $("#mst").innerHTML = `<div class="empty" style="grid-column:1/-1">Press the star on a player to keep them here.</div>`;
@@ -596,8 +783,6 @@ async function showMe() {
   const v = await api(`/api/players?${new URLSearchParams({ names: [...s].join(",") })}`);
   $("#mst").innerHTML = v.rows.filter((p) => s.has(p.name.toLowerCase())).map(pcard).join("");
 }
-
-// Get it
 
 const SIGN_IN = `<ol class="steps">
       <li><div>Install the userscript or the extension, see <a class="acc" href="/get">Get it</a>.</div></li>
@@ -646,6 +831,7 @@ function route() {
   else if (path.startsWith("/p/")) { nav = "players"; run(() => showPlayer(path.slice(3))); }
   else if (path.startsWith("/g/")) run(() => showGame(path.slice(3)));
   else if (path === "/global") { nav = "global"; run(showGlobal); }
+  else if (path === "/records") { nav = "records"; run(showRecords); }
   else if (path === "/me") { nav = "me"; run(showMe); }
   else if (path === "/get") { nav = "get"; showGet(); }
   else view.innerHTML = `<div class="empty">Nothing here.</div>`;

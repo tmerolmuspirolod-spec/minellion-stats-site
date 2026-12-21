@@ -1,8 +1,8 @@
 # minellion-stats-site
 
-The site on https://merolmuspi.dev. Leaderboard, players, games and stats for minellion.io. It runs on Cloudflare as one Worker with two D1 databases and a Durable Object per room.
+The site on https://merolmuspi.dev. Leaderboard, players, games, records and stats for minellion.io. It runs on Cloudflare as one Worker with two D1 databases and a Durable Object per room.
 
-The userscript in [minellion-stats](../minellion-stats) sends the seat a player has in a game. A Room opens its own read only copy of that game's stream. Finished games go to `results`. The stream waits in `chunks` until home pulls it. `chunks` and the stored leaderboards are in the second database, `stats-hist`, and are kept 2 days after home has them and 14 days. Home pushes back games, player stats and older leaderboards.
+The userscript in [minellion-stats](../minellion-stats) sends the seat a player has in a game. A Room opens its own read only copy of that game's stream. Finished games go to `results`. The stream waits in `chunks` until home pulls it. `chunks` and the stored leaderboards are in the second database, `stats-hist`, and are kept 2 days after home has them and 14 days. Home pushes back games, player stats, records and older leaderboards.
 
 | Path | What |
 | --- | --- |
@@ -13,6 +13,7 @@ The userscript in [minellion-stats](../minellion-stats) sends the seat a player 
 | `schema-hist.sql` | The tables of `stats-hist` |
 | `scripts/cf.sh` | Runs wrangler against the real account from `deploy.env` |
 | `scripts/db-pull.sh` | Copies the live database into the local one |
+| `scripts/local-login.sh` | A sign in link for the local site, for the names given |
 | `scripts/client.sh` | Copies the userscript and zips the extension from the minellion-stats repo |
 
 ## Test locally
@@ -25,6 +26,8 @@ npm run dev
 ```
 
 The site is on http://localhost:8799. `npm run db:pull` fills the local database from the live one. Without it, open http://localhost:8799/cdn-cgi/handler/scheduled once for a leaderboard.
+
+To sign in, `scripts/local-login.sh name` prints a link that works once. `PORT` and `PERSIST` for a local site that is not `npm run dev`.
 
 To send real games to it, set the value `site` to `http://localhost:8799` in the userscript manager. Remove it to go back. For home, point `MINELLION_EDGE` at `http://localhost:8799` and `MINELLION_EDGE_KEY` at `devkey`.
 
@@ -55,6 +58,7 @@ Limits are in `src/limits.ts`, out of git: copy `src/limits.example.ts`, which f
 | `GET /api/player/<name>` | site | A player, as they chose to show it |
 | `GET /api/game/<id>` | site | A game: places, rounds, turns |
 | `GET /api/global?days=` | site | Players online, by hour, daily puzzle, recent games |
+| `GET /api/records` | site | Five to a record, without hidden players, players who turned records off and players taken off the leaderboard |
 | `GET /api/live` | site | Public rooms right now |
-| `GET`, `POST /api/me` | site | Your names and what they show |
-| `/api/sync/*` | home | `chunks`, `ack`, `snapshots`, `games`, `boards`, `polls`, `days`, `meta`, `replay`, `profiles`, `status` |
+| `GET`, `POST /api/me` | site | Your names and what their pages show: the parts and their order, each stat and its order, being in the records and the records held. Win streak, best day and records held are off unless turned on |
+| `/api/sync/*` | home | `chunks`, `ack`, `snapshots`, `games`, `boards`, `polls`, `days`, `meta`, `replay`, `profiles`, `status`, `admin`, `archive` |

@@ -19,7 +19,28 @@ export interface Env {
 }
 
 const DAY = 86_400_000;
-const SHOW = ["rating", "stats", "games", "opponents", "typing"] as const;
+// What a player's page shows, all on unless they turn it off. records: in the records lists.
+const SHOW = ["rating", "stats", "games", "opponents", "typing", "records"] as const;
+// each stat tile, and which of home's numbers it needs. The last two are off unless turned on
+const TILES: Record<string, { on: boolean; keys: string[] }> = {
+	games: { on: true, keys: ["games", "ranked"] },
+	wins: { on: true, keys: ["wins"] },
+	avg_place: { on: true, keys: ["avg_place", "avg_players"] },
+	passed: { on: true, keys: ["passes", "turns"] },
+	booms: { on: true, keys: ["booms", "turns"] },
+	reaction: { on: true, keys: ["reaction"] },
+	answer: { on: true, keys: ["answer_time"] },
+	points: { on: true, keys: ["avg_points", "best_points"] },
+	rejected: { on: true, keys: ["rejects", "turns"] },
+	spares: { on: true, keys: ["spares"] },
+	chat: { on: true, keys: ["chats", "games"] },
+	streak: { on: false, keys: [] },
+	day: { on: false, keys: [] },
+};
+const SECTIONS = ["rating", "stats", "matches"];
+// the order of the stat tiles, typing included
+const TILE_ORDER = ["games", "wins", "streak", "day", "avg_place", "passed", "booms", "reaction", "answer", "points", "rejected", "spares", "chat", "typing"];
+
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
 const json = (v: unknown, status = 200, headers: Record<string, string> = {}) =>
@@ -157,14 +178,28 @@ async function login(url: URL, env: Env) {
 
 // Settings
 
-type Profile = { hidden: boolean; show: Record<string, boolean> };
+// show: the parts of the page. tiles: each stat. held: the records they hold, on their page.
+// order: the order of rating, stats and games. tile_order: the order of the stat tiles.
+type Profile = { hidden: boolean; show: Record<string, boolean>; tiles: Record<string, boolean>; held: boolean; order: string[]; tile_order: string[] };
 
 async function profile(env: Env, name: string): Promise<Profile> {
 	return profileFrom(await env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(name.toLowerCase()).first<{ hidden: number; show: string }>());
 }
 function profileFrom(row: { hidden: number; show: string } | null | undefined): Profile {
-	const saved = row ? (JSON.parse(row.show) as Record<string, boolean>) : {};
-	return { hidden: !!row?.hidden, show: Object.fromEntries(SHOW.map((k) => [k, saved[k] !== false])) };
+	return clean(row ? (JSON.parse(row.show) as Record<string, unknown>) : {}, !!row?.hidden);
+}
+// what was saved or sent, with the defaults filled in and anything else dropped
+function clean(v: Record<string, unknown>, hidden: boolean): Profile {
+	const tiles = (v.tiles ?? {}) as Record<string, unknown>;
+	const order = Array.isArray(v.order) ? v.order.filter((s): s is string => SECTIONS.includes(s as string)) : [];
+	return {
+		hidden,
+		show: Object.fromEntries(SHOW.map((k) => [k, v[k] !== false])),
+		tiles: Object.fromEntries(Object.entries(TILES).map(([k, t]) => [k, typeof tiles[k] === "boolean" ? (tiles[k] as boolean) : t.on])),
+		held: v.held === true,
+		order: [...new Set([...order, ...SECTIONS])],
+		tile_order: [...new Set([...(Array.isArray(v.tile_order) ? v.tile_order.filter((s): s is string => TILE_ORDER.includes(s as string)) : []), ...TILE_ORDER])],
+	};
 }
 
 async function me(req: Request, env: Env) {
@@ -199,12 +234,16 @@ async function saveMe(req: Request, env: Env) {
 		await env.DB.prepare("DELETE FROM device_names WHERE device = ? AND name = ?").bind(dev, name).run();
 		return json({ ok: true });
 	}
-	const show = Object.fromEntries(SHOW.map((k) => [k, (b?.show as Record<string, unknown> | undefined)?.[k] !== false]));
+	const sent = (b?.show ?? {}) as Record<string, unknown>;
+	const c = clean({ ...sent, tiles: b?.tiles, held: b?.held, order: b?.order, tile_order: b?.tile_order }, !!b?.hidden);
+	const show = { ...c.show, tiles: c.tiles, held: c.held, order: c.order, tile_order: c.tile_order };
 	await env.DB.prepare(
 		"INSERT INTO profiles (name, hidden, show, updated) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET hidden = excluded.hidden, show = excluded.show, updated = excluded.updated",
 	)
 		.bind(name.toLowerCase(), b?.hidden ? 1 : 0, JSON.stringify(show), Date.now())
 		.run();
+	// their page shows the change at once, not after the minute it is cached for
+	for (const n of new Set([name, name.toLowerCase()])) await caches.default.delete(new Request(new URL(`/api/player/${encodeURIComponent(n)}`, req.url)));
 	return json({ ok: true, ...(await profile(env, name)) });
 }
 
@@ -483,6 +522,9 @@ async function player(env: Env, name: string) {
 		board: row,
 		board_t: latest?.t ?? null,
 		show: p.show,
+		tiles: p.tiles,
+		order: p.order,
+		tile_order: p.tile_order,
 		computed: snap?.t ?? null,
 	};
 	const ranked = merge(
@@ -505,7 +547,27 @@ async function player(env: Env, name: string) {
 			.slice(-100)
 			.reverse()
 			.map((r) => ({ id: r.id, t: r.t, ranked: !!r.ranked, players: r.players, place: r.place, delta: r.delta }));
-	for (const k of ["stats", "typing"] as const) if (p.show[k] && home[k] != null) out[k] = home[k];
+	if (p.show.typing && home.typing != null) out.typing = home.typing;
+	// only the numbers of the stats they show
+	if (p.show.stats && home.stats != null) {
+		const all = home.stats as Record<string, unknown>;
+		const keys = new Set(Object.entries(TILES).filter(([k]) => p.tiles[k]).flatMap(([, t]) => t.keys));
+		out.stats = Object.fromEntries(Object.entries(all).filter(([k]) => keys.has(k)));
+		const st = home.streaks as Record<string, unknown> | undefined;
+		if (st && (p.tiles.streak || p.tiles.day))
+			out.streaks = Object.fromEntries(Object.entries(st).filter(([k]) => (p.tiles.streak && /^(current|best)/.test(k)) || (p.tiles.day && k.startsWith("day_wins"))));
+	}
+	// the records they are in, by the same lists the records page shows
+	if (p.held && p.show.records) {
+		const r = await recordList(env);
+		out.held = Object.entries(r)
+			.filter(([, v]) => Array.isArray(v))
+			.flatMap(([k, v]) => {
+				const i = (v as { name: string }[]).findIndex((x) => x.name.toLowerCase() === key);
+				return i >= 0 ? [{ k, place: i + 1 }] : [];
+			})
+			.sort((a, b) => a.place - b.place);
+	}
 	// head to head leaves out players who hid their page
 	if (p.show.opponents && Array.isArray(home.opponents)) {
 		const hide = new Set(hidden);
@@ -557,6 +619,33 @@ async function game(env: Env, id: string) {
 	}
 	if (typeof v.winner === "string" && hidden.has(v.winner.toLowerCase())) v.winner = "Hidden";
 	return json(v);
+}
+
+// Records: what home worked out from every game the site shows, and the best ratings the
+// leaderboard has had. Five to a list, without hidden players, players who turned records off
+// and players taken off the leaderboard: they left it with a rating that would still be on it,
+// which can mean they were removed for cheating.
+async function records(env: Env) {
+	return json(await recordList(env));
+}
+async function recordList(env: Env): Promise<Record<string, unknown>> {
+	const [snapR, hiddenR, botsR, peakR, outR, goneR] = await env.DB.batch([
+		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
+		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
+		env.DB.prepare("SELECT name, skin, peak AS v, last_t AS t FROM lb_names WHERE peak IS NOT NULL ORDER BY peak DESC LIMIT 40"),
+		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
+		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
+	]);
+	const hide = new Set([...hiddenR.results, ...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
+	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
+	for (const b of (botsV ? JSON.parse(botsV) : []) as string[]) hide.add(b.toLowerCase());
+	const snap = snapR.results[0] as { t: number; data: string } | undefined;
+	const out: Record<string, unknown> = { t: snap?.t ?? null };
+	const keep = (list: unknown) => ((list as { name?: string }[]) ?? []).filter((r) => r.name && !hide.has(r.name.toLowerCase())).slice(0, 5);
+	for (const [k, v] of Object.entries(snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {})) out[k] = keep(v);
+	out.peak = keep(peakR.results);
+	return out;
 }
 
 // Players online, from the polls
@@ -940,6 +1029,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 					return parts[2] ? await cached(req, ctx, 600, () => game(env, parts[2])) : bad("send a game");
 				case "GET /global":
 					return await cached(req, ctx, 120, () => global(env, url));
+				case "GET /records":
+					return await cached(req, ctx, 600, () => records(env));
 				case "GET /live":
 					return await cached(req, ctx, 30, () => live(env));
 			}
