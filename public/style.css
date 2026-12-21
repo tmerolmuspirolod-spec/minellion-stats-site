@@ -341,5 +341,5 @@ table.turns .tn { margin: 0; }
 /* the game's badges after a name */
 .badge { display: inline-flex; vertical-align: middle; margin-left: 6px; }
 .badge svg { width: 14px; height: 10px; }
-h1 .badge { margin: 0 10px 0 0; vertical-align: 4px; }
+h1 .badge { margin: 0 10px 0 0; vertical-align: -1px; }
 h1 .badge svg { width: 28px; height: 20px; }
