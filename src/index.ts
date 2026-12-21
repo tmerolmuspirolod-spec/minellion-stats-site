@@ -817,6 +817,8 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 					continue;
 				}
 				ops.push(put.bind(i.kind, key, Date.now(), JSON.stringify(i.data)));
+				// new records show at once, not when the cached ones run out
+				if (i.kind === "site" && key === "records") await caches.default.delete(new Request(new URL("/api/records", req.url)));
 				if (i.kind === "player") {
 					const s = (i.data.stats ?? {}) as Record<string, number | null>;
 					const ranked = (i.data.ranked ?? []) as { rating: number | null }[];
