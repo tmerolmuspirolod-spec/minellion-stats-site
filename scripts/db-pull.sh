@@ -7,7 +7,7 @@ mkdir -p .wrangler/dump
 rm -f .wrangler/dump/stats.sql
 scripts/cf.sh d1 export stats --remote --output .wrangler/dump/stats.sql --no-schema \
   --table devices --table device_names --table device_days --table seats --table results --table snapshots \
-  --table profiles --table meta --table games --table players --table news --table polls --table days --table lb_names
+  --table profiles --table meta --table games --table players --table news --table polls --table days --table lb_names --table renames
 rm -rf .wrangler/state/v3/d1
 npx wrangler d1 execute stats --local --file schema.sql > /dev/null
 npx wrangler d1 execute stats --local --file .wrangler/dump/stats.sql > /dev/null

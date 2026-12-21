@@ -325,7 +325,7 @@ let psort = "games", onlyStars = false;
 function pcard(p) {
   return `<a class="pcard${isStar(p.name) ? " starred" : ""}" href="${plink(p.name)}">
       ${head(p.skin, 44)}
-      <div class="grow"><div class="name">${esc(p.name)}</div>
+      <div class="grow"><div class="name">${esc(p.name)}${p.was ? ` <span class="was">was ${esc(p.was)}</span>` : ""}</div>
         <div class="dim">${fmt(p.games)} ${p.games === 1 ? "game" : "games"} · ${fmt(p.wins)} wins · ${pct(p.wins, p.games)}</div>
         <div class="dim">${p.last ? `last seen ${ago(p.last)}` : "&nbsp;"}</div></div>
       <div class="side">${star(p.name)}${p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : ""}</div></a>`;
@@ -362,14 +362,14 @@ async function showPlayers() {
     clearTimeout(t);
     q = e.target.value.trim();
     t = setTimeout(() => {
-      history.replaceState(null, "", q ? `/players?q=${encodeURIComponent(q)}` : "/players");
+      history.replaceState(history.state, "", q ? `/players?q=${encodeURIComponent(q)}` : "/players");
       load().catch(fail);
     }, 220);
   });
   $("#psort").addEventListener("change", (e) => { psort = e.target.value; draw(); });
   $("#pstars").addEventListener("click", () => { onlyStars = !onlyStars; $("#pstars").classList.toggle("on", onlyStars); draw(); });
   onStars = () => { if ($("#pl")) draw(); };
-  $("#pq").focus();
+  if (toSearch) $("#pq").focus({ preventScroll: true });
   await load();
 }
 let onStars = null;
@@ -385,6 +385,8 @@ async function showPlayer(name) {
     view.innerHTML = `<div class="empty">${e.status === 404 ? `No one called ${esc(name)} here. <a class="acc" href="/players?q=${encodeURIComponent(name)}">Search</a>` : esc(e.message)}</div>`;
     return;
   }
+  // an old name's link goes on to the name now
+  if (p.name.toLowerCase() !== name.toLowerCase()) history.replaceState(null, "", plink(p.name));
   document.title = `${p.name} · minellion stats`;
   const r = p.ratings ?? [];
   const last = r.at(-1);
@@ -431,9 +433,11 @@ async function showPlayer(name) {
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
+          ${p.was?.length ? `<span>was ${p.was.map((w) => `<b class="old" title="until ${day(w.until)}">${esc(w.name)}</b>`).join(", ")}</span>` : ""}
           ${p.streaks?.current >= 2 ? `<span class="hot">${p.streaks.current} wins in a row</span>` : ""}
         </div>
         ${held ? `<div class="helds">${held}</div>` : ""}
+        ${p.before ? `<div class="before">Someone else had this name until ${day(p.before.until)}, now <a class="acc" href="${plink(p.before.now)}">${esc(p.before.now)}</a></div>` : ""}
       </div>
       <div class="big"><div class="v px sh ${tier(now)}">${fmt(now)}</div><div class="k">${best != null && best > now ? `best ${fmt(best)}` : "rating"}</div></div>
     </div>
@@ -763,6 +767,8 @@ function card(n) {
       <div class="mbody">
         <div class="mrow top"><div class="mk">My page<div class="dim">top to bottom</div></div><div class="grow"><div class="lay">${st.order.map(sec).join("")}</div></div></div>
         <div class="mrow top"><div class="mk">Stats<div class="dim">${shown} shown</div></div><div class="grow"><div class="mtiles">${st.tile_order.map((k) => `<button data-t="${k}" data-k="${k}" class="${tileOn(k) ? "on" : ""}">${TILES.find((x) => x[0] === k)?.[1] ?? k}</button>`).join("")}</div></div></div>
+        ${n.was?.length ? `<div class="mrow top"><div class="mk">Old names<div class="dim">${n.was.filter((w) => w.on).length} shown</div></div><div class="grow"><div class="mnames">${n.was.map((w, i) => `<button data-old="${i}" class="${w.on ? "on" : ""}">${esc(w.name)}</button>`).join("")}</div>
+          <div class="dim" style="margin-top:8px">A hidden one is not on your page or in search, and its old link stops working.</div></div></div>` : ""}
         <div class="mrow top"><div class="mk">Records</div><div class="grow"><div class="lay two-up">
           ${blk(st.show.records, 'data-s="records"', "On the Records page", "your name can be in its lists")}
           ${blk(st.held, "data-held", "Badges on my page", "the records you hold, under your name")}
@@ -822,6 +828,16 @@ function card(n) {
     const t = e.target.closest("button");
     if (!t) return;
     const d = t.dataset;
+    if (d.old != null) {
+      const w = n.was[+d.old];
+      try {
+        await api("/api/me", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: n.name, old: w.name, on: !w.on }) });
+        w.on = !w.on;
+        draw();
+        toast("Saved");
+      } catch (err) { toast(err.message, true); }
+      return;
+    }
     if (d.vis != null) st.hidden = d.vis === "1";
     else if (d.s) st.show[d.s] = !st.show[d.s];
     else if (d.t) d.t === "typing" ? (st.show.typing = !st.show.typing) : (st.tiles[d.t] = !st.tiles[d.t]);
@@ -907,13 +923,51 @@ function showGet() {
 // Bumped on every page change, so an answer for a page left meanwhile is dropped.
 let routeN = 0;
 let shownAt = Date.now();
-function route() {
+// Players opens with its search ready, except from a key: the next key is meant for the tabs too
+let toSearch = true;
+
+// Where a page was left: how far down, its filter and whether a list was opened all the way. Kept
+// with the history for back, forward and a reload, and by tab for coming back to one.
+history.scrollRestoration = "manual";
+const left = new Map();
+let settling = false, scrollT;
+const place = () => ({ y: Math.round(window.scrollY), flt: $("#flt")?.value ?? "", all: view.dataset.all === "1" });
+function keepPlace() {
+  clearTimeout(scrollT);
+  if (settling) return;
+  const p = place();
+  left.set(location.pathname, p);
+  history.replaceState({ ...history.state, ...p }, "");
+}
+window.addEventListener("scroll", () => { clearTimeout(scrollT); scrollT = setTimeout(keepPlace, 150); }, { passive: true });
+window.addEventListener("pagehide", keepPlace);
+view.addEventListener("click", (e) => { if (e.target.closest(".more")) view.dataset.all = "1"; }, true);
+function putBack(p) {
+  if (p.flt && $("#flt")) {
+    $("#flt").value = p.flt;
+    $("#flt").dispatchEvent(new Event("input"));
+  }
+  if (p.all) view.querySelectorAll(".more").forEach((b) => b.click());
+  window.scrollTo(0, p.y ?? 0);
+}
+
+function route(back) {
   routeN++;
+  const n = routeN;
+  clearTimeout(scrollT);
+  settling = true;
+  delete view.dataset.all;
   shownAt = Date.now();
   const path = decodeURIComponent(location.pathname);
   let nav = "";
   document.title = "minellion stats";
-  const run = (f) => f().catch(fail);
+  const settle = () => {
+    if (n !== routeN) return;
+    if (back) putBack(back);
+    // the scroll events of putting it back come first
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (n === routeN) settling = false; }));
+  };
+  const run = (f) => f().catch(fail).then(settle);
   if (path === "/" || path === "") { nav = "board"; run(showBoard); }
   else if (path === "/players") { nav = "players"; run(showPlayers); }
   else if (path.startsWith("/p/")) { nav = "players"; run(() => showPlayer(path.slice(3))); }
@@ -921,17 +975,20 @@ function route() {
   else if (path === "/global") { nav = "global"; run(showGlobal); }
   else if (path === "/records") { nav = "records"; run(showRecords); }
   else if (path === "/me") { nav = "me"; run(showMe); }
-  else if (path === "/get") { nav = "get"; showGet(); }
-  else view.innerHTML = `<div class="empty">Nothing here.</div>`;
+  else if (path === "/get") { nav = "get"; showGet(); settle(); }
+  else { view.innerHTML = `<div class="empty">Nothing here.</div>`; settle(); }
   document.querySelectorAll("[data-nav]").forEach((a) => a.classList.toggle("on", a.dataset.nav === nav));
 }
 function fail(e) {
   view.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
 }
-function go(href) {
+// `tab`: from the bar, back to where that page was left. The tab you are on goes to the top.
+function go(href, tab = false) {
+  keepPlace();
+  const back = tab && href !== location.pathname ? left.get(href) : null;
   history.pushState(null, "", href);
-  window.scrollTo(0, 0);
-  route();
+  if (!back) window.scrollTo(0, 0);
+  route(back);
 }
 document.addEventListener("click", (e) => {
   if (e.ctrlKey || e.metaKey || e.button) return;
@@ -939,7 +996,8 @@ document.addEventListener("click", (e) => {
   if (a) {
     if (a.hasAttribute("download") || a.target === "_blank" || /\.(js|zip)$/.test(a.getAttribute("href"))) return;
     e.preventDefault();
-    return go(a.getAttribute("href"));
+    toSearch = true;
+    return go(a.getAttribute("href"), a.matches("nav.top a"));
   }
   const tr = e.target.closest("tr[data-href]");
   if (tr) go(tr.dataset.href);
@@ -974,6 +1032,7 @@ async function refresh() {
     return;
   }
   if (routeN !== n + 1) return;
+  if (view.dataset.all) view.querySelectorAll(".more").forEach((b) => b.click());
   if (q && $("#flt")) {
     $("#flt").value = q;
     $("#flt").dispatchEvent(new Event("input"));
@@ -1039,10 +1098,10 @@ document.addEventListener("keydown", (e) => {
   }
   const tabs = [...document.querySelectorAll("nav.top a.sec")].filter((a) => !a.hidden);
   const n = Number(e.key);
-  if (n >= 1 && n <= tabs.length) { e.preventDefault(); go(tabs[n - 1].getAttribute("href")); }
+  if (n >= 1 && n <= tabs.length) { e.preventDefault(); toSearch = false; go(tabs[n - 1].getAttribute("href"), true); }
 });
 new MutationObserver(() => fancy(document)).observe(document.body, { childList: true, subtree: true });
 
-window.addEventListener("popstate", route);
-route();
+window.addEventListener("popstate", (e) => { toSearch = false; route(e.state); });
+route(history.state);
 meIcon();

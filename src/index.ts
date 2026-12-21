@@ -71,6 +71,10 @@ async function body(req: Request): Promise<Record<string, unknown> | undefined> 
 }
 const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+// Names that are nowhere on the site: pages their player hid, and old names they hid while no
+// one else uses them.
+const HIDDEN = "SELECT name FROM profiles WHERE hidden = 1 UNION SELECT old AS name FROM renames WHERE hide = 1 AND taken = 0";
+
 // A public reply kept at the edge for a while, so a busy page does not read the database each time.
 async function cached(req: Request, ctx: ExecutionContext, seconds: number, make: () => Promise<Response>): Promise<Response> {
 	const key = new Request(req.url, { method: "GET" });
@@ -215,7 +219,15 @@ async function me(req: Request, env: Env) {
 			p?.skin ??
 			(await env.DB.prepare("SELECT skin FROM results WHERE name = ? COLLATE NOCASE AND skin IS NOT NULL ORDER BY t DESC LIMIT 1").bind(name).first<string>("skin"));
 		const b = board.find((r) => r.name.toLowerCase() === name.toLowerCase());
-		out.push({ name, seen, skin, player: p ?? null, board: b ? { place: b.place, rating: b.rating } : null, ...(await profile(env, name)) });
+		const was = (
+			await env.DB.prepare(
+				`SELECT r.old_name AS name, r.hide = 0 AND NOT (r.taken = 0 AND COALESCE(p.hidden, 0)) AS shown
+				 FROM renames r LEFT JOIN profiles p ON p.name = r.old WHERE r.key = ? AND r.stale = 0 ORDER BY r.until DESC`,
+			)
+				.bind(name.toLowerCase())
+				.all<{ name: string; shown: number }>()
+		).results.map((r) => ({ name: r.name, on: !!r.shown }));
+		out.push({ name, seen, was, skin, player: p ?? null, board: b ? { place: b.place, rating: b.rating } : null, ...(await profile(env, name)) });
 	}
 	// what this browser sent, seats are kept a week
 	const sent = await env.DB.prepare("SELECT COUNT(*) AS n, MAX(t) AS last FROM seats WHERE device = ?").bind(dev).first<{ n: number; last: number | null }>();
@@ -232,6 +244,19 @@ async function saveMe(req: Request, env: Env) {
 	// it comes back when this browser plays as it again
 	if (b?.remove) {
 		await env.DB.prepare("DELETE FROM device_names WHERE device = ? AND name = ?").bind(dev, name).run();
+		return json({ ok: true });
+	}
+	// an old name of theirs shown or hidden
+	if (b?.old != null) {
+		const old = String(b.old).toLowerCase();
+		const row = await env.DB.prepare("SELECT taken FROM renames WHERE old = ? AND key = ? AND stale = 0").bind(old, name.toLowerCase()).first<{ taken: number }>();
+		if (!row) return bad("not one of your old names", 403);
+		const ops = [env.DB.prepare("UPDATE renames SET hide = ? WHERE old = ? AND key = ?").bind(b.on ? 0 : 1, old, name.toLowerCase())];
+		if (b.on) ops.push(env.DB.prepare("DELETE FROM renames WHERE old = ? AND stale = 1").bind(old));
+		// hidden as a page before the name changed: shown again with it
+		if (b.on && !row.taken) ops.push(env.DB.prepare("UPDATE profiles SET hidden = 0, updated = ? WHERE name = ?").bind(Date.now(), old));
+		await env.DB.batch(ops);
+		for (const n of new Set([name, name.toLowerCase(), String(b.old), old])) await caches.default.delete(new Request(new URL(`/api/player/${encodeURIComponent(n)}`, req.url)));
 		return json({ ok: true });
 	}
 	const sent = (b?.show ?? {}) as Record<string, unknown>;
@@ -260,7 +285,7 @@ async function botList(env: Env): Promise<string[]> {
 	return ((v ? JSON.parse(v) : []) as string[]).map((n) => n.toLowerCase());
 }
 async function hiddenList(env: Env): Promise<string[]> {
-	return (await env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1").all<{ name: string }>()).results.map((r) => r.name);
+	return (await env.DB.prepare(HIDDEN).all<{ name: string }>()).results.map((r) => r.name);
 }
 async function unseen(env: Env): Promise<Set<string>> {
 	return new Set([...(await hiddenList(env)), ...(await botList(env))]);
@@ -355,7 +380,7 @@ async function board(env: Env) {
 			env.HIST.prepare(`SELECT rows FROM boards WHERE t <= ${last} - 1800000 ORDER BY t DESC LIMIT 1`),
 		]),
 		env.DB.batch([
-			env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+			env.DB.prepare(HIDDEN),
 			env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 			env.DB.prepare("SELECT t, name, data FROM news WHERE kind = 'joined' ORDER BY t DESC, id DESC LIMIT 150"),
 			env.DB.prepare("SELECT name, rating, place, best, peak, skin, helmet, left_t, last_t FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar ORDER BY left_t DESC LIMIT 50"),
@@ -416,7 +441,10 @@ async function board(env: Env) {
 
 async function players(env: Env, url: URL) {
 	const q = norm(url.searchParams.get("q") ?? "");
-	const skip = JSON.stringify([...(await unseen(env))]);
+	const gone = await unseen(env);
+	// an old name no one else uses is found as the player it is now
+	const moved = (await env.DB.prepare("SELECT old, key, old_name, taken FROM renames WHERE hide = 0 AND stale = 0").all<{ old: string; key: string; old_name: string; taken: number }>()).results;
+	const skip = JSON.stringify([...gone, ...moved.filter((r) => !r.taken).map((r) => r.old)]);
 	const rows = q
 		? await env.DB.prepare(
 				`SELECT name, games, wins, ranked, rating, skin, last FROM players
@@ -440,6 +468,21 @@ async function players(env: Env, url: URL) {
 			.bind(`%${q.split("").join("%")}%`, `%${q}%`, skip)
 			.all();
 		rows.results.push(...loose.results);
+	}
+	const was = new Map(q ? moved.filter((r) => !gone.has(r.key) && (r.taken || !gone.has(r.old)) && norm(r.old_name).includes(q)).map((r) => [r.key, r.old_name]) : []);
+	if (was.size) {
+		const have = new Set(rows.results.map((r) => String(r.name).toLowerCase()));
+		const more = await env.DB.prepare(
+			`SELECT name, games, wins, ranked, rating, skin, last FROM players
+			 WHERE key IN (SELECT value FROM json_each(?)) AND key NOT IN (SELECT value FROM json_each(?)) ORDER BY games DESC LIMIT 100`,
+		)
+			.bind(JSON.stringify([...was.keys()].filter((k) => !have.has(k))), skip)
+			.all();
+		rows.results.push(...more.results);
+		for (const r of rows.results) {
+			const old = was.get(String(r.name).toLowerCase());
+			if (old && !norm(String(r.name)).includes(q)) r.was = old;
+		}
 	}
 	// starred players, asked for by name
 	const names = (url.searchParams.get("names") ?? "").split(",").map((n) => n.trim().toLowerCase()).filter(Boolean).slice(0, 100);
@@ -481,12 +524,12 @@ function boardPoints(rows: { t: number; prev_t: number | null; rating: number; g
 	return out;
 }
 
-async function player(env: Env, name: string) {
+async function player(env: Env, name: string, moved = false): Promise<Response> {
 	const key = name.toLowerCase();
 	// everything in one go: the database is far from most visitors, each wait costs a round trip
 	const latestQ = env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").all();
-	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR] = await env.DB.batch([
-		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR, renamesR] = await env.DB.batch([
+		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(key),
 		env.DB.prepare(
@@ -496,12 +539,18 @@ async function player(env: Env, name: string) {
 		).bind(name),
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'player' AND key = ?").bind(key),
 		env.DB.prepare("SELECT t, prev_t, rating, games FROM board_points WHERE key = ? ORDER BY t").bind(key),
+		env.DB.prepare("SELECT old, key, old_name, name, until, taken, hide FROM renames WHERE (key = ?1 OR old = ?1) AND stale = 0 ORDER BY until DESC").bind(key),
 	]);
 	const latestR = await latestQ;
 	const hidden = (hiddenR.results as { name: string }[]).map((r) => r.name);
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
 	const bots = ((botsV ? JSON.parse(botsV) : []) as string[]).map((n) => n.toLowerCase());
 	if (hidden.includes(key) || bots.includes(key)) return bad("no such player", 404);
+	const renames = renamesR.results as { old: string; key: string; old_name: string; name: string; until: number; taken: number; hide: number }[];
+	const seen = (r: { key: string; hide: number }) => !r.hide && !hidden.includes(r.key) && !bots.includes(r.key);
+	// an old name no one else uses: the player it is now, also from an old link
+	const to = renames.find((r) => r.old === key && !r.taken);
+	if (to && !moved) return seen(to) ? player(env, to.key, true) : bad("no such player", 404);
 	const p = profileFrom(profileR.results[0] as { hidden: number; show: string } | undefined);
 	const results = resultsR.results as { game: string; t: number; ranked: number; players: number; place: number; rating: number; delta: number; name: string; skin: string }[];
 	const snap = snapR.results[0] as { t: number; data: string } | undefined;
@@ -526,7 +575,11 @@ async function player(env: Env, name: string) {
 		order: p.order,
 		tile_order: p.tile_order,
 		computed: snap?.t ?? null,
+		was: renames.filter((r) => r.key === key && !r.hide && (r.taken || !hidden.includes(r.old))).map((r) => ({ name: r.old_name, until: r.until })),
 	};
+	// someone else's old name
+	const before = renames.find((r) => r.old === key && r.taken && seen(r));
+	if (before) out.before = { now: before.name, until: before.until };
 	const ranked = merge(
 		results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
 		((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
@@ -579,7 +632,7 @@ async function player(env: Env, name: string) {
 // A game: from home when it has it, else the places and ratings the room saved.
 async function game(env: Env, id: string) {
 	const [hiddenR, botsR, gameR] = await env.DB.batch([
-		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT data FROM games WHERE id = ?").bind(id),
 	]);
@@ -630,7 +683,7 @@ async function records(env: Env) {
 async function recordList(env: Env): Promise<Record<string, unknown>> {
 	const [snapR, hiddenR, botsR, outR, goneR] = await env.DB.batch([
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
-		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
@@ -665,7 +718,7 @@ async function global(env: Env, url: URL) {
 		env.DB.prepare("SELECT day, date, players FROM days ORDER BY day DESC LIMIT 30"),
 		env.DB.prepare("SELECT COUNT(*) AS n FROM games WHERE t >= ?").bind(now - DAY),
 		env.DB.prepare("SELECT COUNT(*) AS n FROM games"),
-		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1"),
+		env.DB.prepare(HIDDEN),
 		env.DB.prepare(
 			`SELECT id, t, ranked, json_extract(data, '$.winner') AS winner, json_array_length(data, '$.players') AS players, json_array_length(data, '$.rounds') AS rounds
 			 FROM games ORDER BY t DESC LIMIT 40`,
@@ -723,7 +776,7 @@ async function status(env: Env) {
 	const daily = (await env.DB.prepare("SELECT day, COUNT(*) AS devices, SUM(seats) AS seats FROM device_days GROUP BY day ORDER BY day").all()).results;
 	const installs = (await env.DB.prepare("SELECT date(created / 1000, 'unixepoch') AS day, COUNT(*) AS n FROM devices GROUP BY 1 ORDER BY 1").all()).results;
 	const pending = await env.HIST.prepare("SELECT COUNT(*) AS n FROM chunks WHERE id > ?").bind(Number(m.acked ?? 0)).first<number>("n");
-	const hidden = (await env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1").all<{ name: string }>()).results.map((r) => r.name);
+	const hidden = (await env.DB.prepare(HIDDEN).all<{ name: string }>()).results.map((r) => r.name);
 	return {
 		now,
 		off: m.off === "1",
@@ -772,7 +825,7 @@ async function admin(req: Request, env: Env) {
 }
 
 // what home pushes that adds rows, turned down past the day's writes or the size limit
-const GROWS = new Set(["snapshots", "games", "boards", "polls", "days", "replay"]);
+const GROWS = new Set(["names", "snapshots", "games", "boards", "polls", "days", "replay"]);
 
 async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 	if (!isHome(req, env)) return bad("no", 401);
@@ -868,6 +921,23 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 			const b = await body(req);
 			if (Array.isArray(b?.bots)) await env.DB.prepare("INSERT INTO meta (k, v) VALUES ('bots', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").bind(JSON.stringify(b.bots.map(String))).run();
 			return json({ ok: true });
+		}
+		// every changed name home knows of, the whole list each time. What a player hid stays hidden,
+		// also when they change their name again
+		case "names": {
+			const list = (await items<{ old: string; name: string; until: number; taken?: boolean }>()).filter((r) => typeof r.old === "string" && typeof r.name === "string" && Number.isFinite(r.until));
+			const put = env.DB.prepare(
+				`INSERT INTO renames (old, key, old_name, name, until, taken, hide) VALUES (?1, ?2, ?3, ?4, ?5, ?6, COALESCE((SELECT MAX(hide) FROM renames WHERE old = ?1), 0))
+				 ON CONFLICT (old, key) DO UPDATE SET old_name = excluded.old_name, name = excluded.name, until = excluded.until, taken = excluded.taken, stale = 0`,
+			);
+			await run(list.map((r) => put.bind(r.old.toLowerCase(), r.name.toLowerCase(), r.old, r.name, Math.round(r.until), r.taken ? 1 : 0)));
+			const keep = JSON.stringify(list.map((r) => `${r.old.toLowerCase()}\n${r.name.toLowerCase()}`));
+			const out = "old || char(10) || key NOT IN (SELECT value FROM json_each(?))";
+			await env.DB.batch([
+				env.DB.prepare(`DELETE FROM renames WHERE hide = 0 AND ${out}`).bind(keep),
+				env.DB.prepare(`UPDATE renames SET stale = 1 WHERE stale = 0 AND ${out}`).bind(keep),
+			]);
+			return json({ ok: true, stored: list.length });
 		}
 		case "status":
 			return json(await status(env));

@@ -168,3 +168,20 @@ CREATE TABLE IF NOT EXISTS board_points (
     place INTEGER,
     PRIMARY KEY (key, t)
 );
+
+-- Names a player had before the one they have now, from home. key is the lower case name now,
+-- until when the old one was last seen. taken: someone else has used the old name since, so its
+-- page is theirs. hide: the player chose not to show it. stale: hidden and no longer in what home
+-- sends, kept so it stays hidden.
+CREATE TABLE IF NOT EXISTS renames (
+    old TEXT NOT NULL,
+    key TEXT NOT NULL,
+    old_name TEXT NOT NULL,
+    name TEXT NOT NULL,
+    until INTEGER NOT NULL,
+    taken INTEGER NOT NULL DEFAULT 0,
+    hide INTEGER NOT NULL DEFAULT 0,
+    stale INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (old, key)
+);
+CREATE INDEX IF NOT EXISTS renames_key ON renames (key);
