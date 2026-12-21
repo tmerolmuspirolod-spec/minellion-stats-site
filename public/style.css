@@ -272,8 +272,8 @@ table.turns .tn { margin: 0; }
 /* a player's own touches: their name's colour and the records they hold */
 .helds { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
 .held { padding: 2px 8px; border: 1px solid var(--line2); font-size: 12px; color: var(--dim); background: rgba(0, 0, 0, 0.25); }
-.held:hover { border-color: var(--gold); color: var(--text); }
 .held.first { border-color: #6b5210; color: var(--text); }
+.held:hover, .held.first:hover { border-color: var(--gold); color: var(--text); }
 
 /* Me */
 .mtabs { display: flex; gap: 2px; margin: 6px 0 -1px; }
@@ -295,9 +295,11 @@ table.turns .tn { margin: 0; }
 .mcard.off .mbody { opacity: 0.35; pointer-events: none; }
 .seg { display: inline-flex; }
 .seg button { padding: 5px 14px; color: var(--dim); }
-.seg button + button { border-left: none; }
+/* the buttons share a border: the lit one sits on top, so all four of its sides show */
+.seg button { position: relative; }
+.seg button + button { margin-left: -1px; }
+.seg button.on, .seg button:hover { z-index: 1; }
 .seg button.on { color: var(--accent); border-color: var(--accent); background: #102410; }
-.seg button.on + button { border-left: 1px solid var(--line2); }
 .seg button:last-child.on { color: var(--red); border-color: var(--red); background: #2a1010; }
 .mtiles { display: grid; grid-template-columns: repeat(7, 1fr); border-top: 1px solid var(--line); border-left: 1px solid var(--line); }
 .mtiles button { border: none; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); background: var(--bg); color: #555; padding: 12px 8px; text-align: left; font-size: 12px;
