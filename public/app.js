@@ -259,6 +259,27 @@ async function showBoard() {
   ], { name: "gone", sort: "left_t", href: (r) => plink(r.name), page: 15, empty: "No one has been taken off." });
 }
 
+// Skipped in the ranked queue: kept in this browser only, never sent to the site. The extension
+// or userscript reads the list here and leaves a ranked match one of them is in before it starts.
+const SKIP = "skip";
+const skipped = () => { try { return new Set(JSON.parse(localStorage.getItem(SKIP) || "[]")); } catch { return new Set(); } };
+const isSkip = (name) => skipped().has(String(name).toLowerCase());
+const shareSkip = () => window.postMessage({ minellionSkip: [...skipped()] }, location.origin);
+shareSkip();
+const skipb = (name) => `<button class="skipb${isSkip(name) ? " on" : ""}" data-skip="${esc(name)}" title="Leave ranked matches with them before the game starts">Skip in queue</button>`;
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button[data-skip]");
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const s = skipped(), k = b.dataset.skip.toLowerCase();
+  s.has(k) ? s.delete(k) : s.add(k);
+  try { localStorage.setItem(SKIP, JSON.stringify([...s])); } catch {}
+  for (const x of document.querySelectorAll("button[data-skip]")) if (x.dataset.skip.toLowerCase() === k) x.classList.toggle("on", s.has(k));
+  shareSkip();
+  document.dispatchEvent(new CustomEvent("stars"));
+}, true);
+
 // Players
 
 // Stars: players you follow, kept in this browser
@@ -311,22 +332,22 @@ async function showPlayers() {
   view.innerHTML = `<h1 class="px sh">Players</h1>
     <div class="tools" style="margin-top:16px"><input id="pq" class="wide" placeholder="Search" value="${esc(q0)}" autocomplete="off" spellcheck="false">
       <select id="psort">${Object.entries(PSORT).map(([k, [l]]) => `<option value="${k}" ${k === psort ? "selected" : ""}>${l}</option>`).join("")}</select>
-      <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><span class="note" id="pn"></span></div>
+      <button id="pstars" class="${onlyStars ? "on" : ""}"><i class="pstar on"></i> Starred</button><button id="pskip" class="${onlySkip ? "on" : ""}">Skipped</button><span class="note" id="pn"></span></div>
     <div class="pgrid" id="pl"></div><div id="pmore"></div>`;
   let list = [], total = 0, q = q0, shown = 120, t, n = 0;
   const draw = () => {
-    const s = starred();
-    const rows = list.filter((p) => !onlyStars || s.has(p.name.toLowerCase())).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
-    $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : `${fmt(total)} players`;
+    const s = starred(), sk = skipped();
+    const rows = list.filter((p) => (!onlyStars || s.has(p.name.toLowerCase())) && (!onlySkip || sk.has(p.name.toLowerCase()))).sort((a, b) => s.has(b.name.toLowerCase()) - s.has(a.name.toLowerCase()) || PSORT[psort][1](a, b));
+    $("#pn").textContent = q ? `${fmt(rows.length)} found` : onlyStars ? `${fmt(rows.length)} starred` : onlySkip ? `${fmt(rows.length)} skipped` : `${fmt(total)} players`;
     $("#pl").innerHTML = rows.slice(0, shown).map(pcard).join("")
-      || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : "No one by that name."}</div>`;
+      || `<div class="empty" style="grid-column:1/-1">${onlyStars ? "No one starred. Press the star on a player." : onlySkip ? "No one skipped. Press Skip in queue on a player's page." : "No one by that name."}</div>`;
     $("#pmore").innerHTML = rows.length > shown ? `<button class="more">Show all ${fmt(rows.length)}</button>` : "";
     $(".more", $("#pmore"))?.addEventListener("click", () => { shown = Infinity; draw(); });
   };
   const load = async () => {
     const mine = ++n;
     // starred players come along even when they are not in the first 200
-    const names = [...starred()].join(",");
+    const names = [...new Set([...starred(), ...skipped()])].join(",");
     const v = await api(`/api/players?${new URLSearchParams({ ...(q ? { q } : {}), ...(names ? { names } : {}) })}`);
     if (mine !== n) return;
     list = v.rows;
@@ -343,11 +364,13 @@ async function showPlayers() {
   });
   $("#psort").addEventListener("change", (e) => { psort = e.target.value; draw(); });
   $("#pstars").addEventListener("click", () => { onlyStars = !onlyStars; $("#pstars").classList.toggle("on", onlyStars); draw(); });
+  $("#pskip").addEventListener("click", () => { onlySkip = !onlySkip; $("#pskip").classList.toggle("on", onlySkip); draw(); });
   onStars = () => { if ($("#pl")) draw(); };
   $("#pq").focus();
   await load();
 }
 let onStars = null;
+let onlySkip = false;
 document.addEventListener("stars", () => onStars?.());
 
 // Player
@@ -407,6 +430,7 @@ async function showPlayer(name) {
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
           ${p.streaks?.current >= 2 ? `<span class="hot">${p.streaks.current} wins in a row</span>` : ""}
+          ${skipb(p.name)}
         </div>
         ${held ? `<div class="helds">${held}</div>` : ""}
       </div>
