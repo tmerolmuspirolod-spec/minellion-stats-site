@@ -226,4 +226,8 @@ tbody tr.starred[data-href]:hover td { background: #262010; }
 .dd-l div:hover { background: var(--panel2); color: var(--accent); }
 .dd-l div.on { color: var(--accent); }
 .foot { margin-top: 40px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; gap: 24px; font-size: 12px; }
-.foot a { color: var(--dim); } .foot a:hover { color: var(--accent); }
+.foot a { color: var(--dim); display: inline-flex; align-items: center; gap: 7px; }
+.foot a, .prose .foot a { text-decoration: none; }
+.foot a span { text-decoration: underline; text-underline-offset: 3px; }
+.prose .foot a:hover { color: var(--accent); }
+.foot a:hover { color: var(--accent); }
