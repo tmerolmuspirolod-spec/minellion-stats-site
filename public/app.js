@@ -369,7 +369,6 @@ async function showPlayer(name) {
   const T = s ? {
     games: has("games") && tile("Games", fmt(s.games), s.ranked ? `${fmt(s.ranked)} ranked` : ""),
     wins: has("wins") && tile("Wins", fmt(s.wins), has("games") ? pct(s.wins, s.games) : ""),
-    elo: s.elo && tile("Rating a game", `${s.elo.avg >= 0 ? "+" : ""}${s.elo.avg.toFixed(1)}`, [s.elo.win != null && `+${s.elo.win.toFixed(1)} won`, s.elo.loss != null && `${s.elo.loss.toFixed(1)} lost`].filter(Boolean).join(", ")),
     streak: p.streaks?.best != null && tile("Win streak", fmt(p.streaks.current), p.streaks.best ? `best ${fmt(p.streaks.best)}${p.streaks.best_t ? `, ${day(p.streaks.best_t)}` : ""}` : ""),
     day: p.streaks?.day_wins != null && tile("Best day", fmt(p.streaks.day_wins), `wins on ${day(Date.parse(p.streaks.day_wins_date))}`),
     avg_place: has("avg_place") && tile("Average place", fmt(s.avg_place, 2), s.avg_players ? `of ${fmt(s.avg_players, 1)}` : ""),
@@ -416,9 +415,14 @@ async function showPlayer(name) {
     let range = r.length > 50 ? 50 : 0;
     const draw = () => {
       const pts = (range ? r.slice(-range) : r).map((x) => ({ ...x, v: x.rating }));
+      // the average change in a won and in a lost ranked game, over the games shown
+      const avg = (xs) => (xs.length ? xs.reduce((a, x) => a + x.delta, 0) / xs.length : null);
+      const d = pts.filter((x) => !x.board && x.delta != null && x.place != null);
+      const won = avg(d.filter((x) => x.place === 1)), lost = avg(d.filter((x) => x.place > 1));
+      const each = (v, l) => (v == null ? "" : ` · <span class="${v >= 0 ? "good" : "bad"}">${v >= 0 ? "+" : ""}${v.toFixed(1)}</span> a ${l}`);
       chart($("#chart"), pts, {
         id: "r",
-        head: `<span class="dim">${seen ? `${fmt(seen)} ranked ${seen === 1 ? "game" : "games"} seen here` : "from the leaderboard"}</span><div class="ranges">${[[50, "Last 50"], [0, "All"]].map(([n, l]) => `<button data-r="${n}" class="${n === range ? "on" : ""}">${l}</button>`).join("")}</div>`,
+        head: `<span class="dim">${seen ? `${fmt(seen)} ranked ${seen === 1 ? "game" : "games"} seen here${each(won, "win")}${each(lost, "loss")}` : "from the leaderboard"}</span><div class="ranges">${[[50, "Last 50"], [0, "All"]].map(([n, l]) => `<button data-r="${n}" class="${n === range ? "on" : ""}">${l}</button>`).join("")}</div>`,
         bind: (el) => el.querySelectorAll(".ranges button").forEach((b) => b.addEventListener("click", () => { range = +b.dataset.r; draw(); })),
         tip: (x) => `<span class="px acc">${fmt(x.rating)}</span> ${up(x.delta)}<br><span class="dim">${when(x.t)}${x.board ? ` · leaderboard${x.games ? `, ${x.games} ${x.games === 1 ? "game" : "games"}` : ""}` : x.place ? ` · place ${x.place}` : ""}</span>`,
         click: (x) => x.id && glink(x.id),
@@ -640,7 +644,7 @@ async function showGlobal() {
 // Me
 
 const TILES = [
-  ["games", "Games"], ["wins", "Wins"], ["streak", "Win streak"], ["day", "Best day"], ["elo", "Rating a game"], ["avg_place", "Average place"], ["passed", "Passed"],
+  ["games", "Games"], ["wins", "Wins"], ["streak", "Win streak"], ["day", "Best day"], ["avg_place", "Average place"], ["passed", "Passed"],
   ["booms", "Blown up"], ["reaction", "Reaction"], ["answer", "Answer time"], ["points", "Points"], ["rejected", "Rejected"], ["spares", "Hearts from XP"],
   ["chat", "Chat"], ["typing", "Typing"],
 ];
