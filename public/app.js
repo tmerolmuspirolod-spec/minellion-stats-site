@@ -369,6 +369,7 @@ async function showPlayer(name) {
   const T = s ? {
     games: has("games") && tile("Games", fmt(s.games), s.ranked ? `${fmt(s.ranked)} ranked` : ""),
     wins: has("wins") && tile("Wins", fmt(s.wins), has("games") ? pct(s.wins, s.games) : ""),
+    elo: s.elo && tile("Rating a game", `${s.elo.avg >= 0 ? "+" : ""}${s.elo.avg.toFixed(1)}`, [s.elo.win != null && `+${s.elo.win.toFixed(1)} won`, s.elo.loss != null && `${s.elo.loss.toFixed(1)} lost`].filter(Boolean).join(", ")),
     streak: p.streaks?.best != null && tile("Win streak", fmt(p.streaks.current), p.streaks.best ? `best ${fmt(p.streaks.best)}${p.streaks.best_t ? `, ${day(p.streaks.best_t)}` : ""}` : ""),
     day: p.streaks?.day_wins != null && tile("Best day", fmt(p.streaks.day_wins), `wins on ${day(Date.parse(p.streaks.day_wins_date))}`),
     avg_place: has("avg_place") && tile("Average place", fmt(s.avg_place, 2), s.avg_players ? `of ${fmt(s.avg_players, 1)}` : ""),
@@ -639,7 +640,7 @@ async function showGlobal() {
 // Me
 
 const TILES = [
-  ["games", "Games"], ["wins", "Wins"], ["streak", "Win streak"], ["day", "Best day"], ["avg_place", "Average place"], ["passed", "Passed"],
+  ["games", "Games"], ["wins", "Wins"], ["streak", "Win streak"], ["day", "Best day"], ["elo", "Rating a game"], ["avg_place", "Average place"], ["passed", "Passed"],
   ["booms", "Blown up"], ["reaction", "Reaction"], ["answer", "Answer time"], ["points", "Points"], ["rejected", "Rejected"], ["spares", "Hearts from XP"],
   ["chat", "Chat"], ["typing", "Typing"],
 ];
@@ -948,6 +949,23 @@ function closeAll() {
 }
 document.addEventListener("click", closeAll);
 document.addEventListener("keydown", (e) => e.key === "Escape" && closeAll());
+// keys: 1 to 6 the tabs in the bar, / the page's search or filter, Escape leaves it
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = document.activeElement;
+  if (el && (el.matches("input, textarea, select") || el.isContentEditable)) {
+    if (e.key === "Escape") el.blur();
+    return;
+  }
+  if (e.key === "/") {
+    const f = document.querySelector("#view input[type=text], #view input:not([type])");
+    if (f) { e.preventDefault(); f.focus(); f.select(); }
+    return;
+  }
+  const tabs = [...document.querySelectorAll("nav.top a.sec")].filter((a) => !a.hidden);
+  const n = Number(e.key);
+  if (n >= 1 && n <= tabs.length) { e.preventDefault(); go(tabs[n - 1].getAttribute("href")); }
+});
 new MutationObserver(() => fancy(document)).observe(document.body, { childList: true, subtree: true });
 
 window.addEventListener("popstate", route);

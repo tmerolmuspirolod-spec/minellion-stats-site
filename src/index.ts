@@ -21,7 +21,7 @@ export interface Env {
 const DAY = 86_400_000;
 // What a player's page shows, all on unless they turn it off. records: in the records lists.
 const SHOW = ["rating", "stats", "games", "opponents", "typing", "records"] as const;
-// each stat tile, and which of home's numbers it needs. The last two are off unless turned on
+// each stat tile, and which of home's numbers it needs. The last three are off unless turned on
 const TILES: Record<string, { on: boolean; keys: string[] }> = {
 	games: { on: true, keys: ["games", "ranked"] },
 	wins: { on: true, keys: ["wins"] },
@@ -36,10 +36,11 @@ const TILES: Record<string, { on: boolean; keys: string[] }> = {
 	chat: { on: true, keys: ["chats", "games"] },
 	streak: { on: false, keys: [] },
 	day: { on: false, keys: [] },
+	elo: { on: false, keys: [] },
 };
 const SECTIONS = ["rating", "stats", "matches"];
 // the order of the stat tiles, typing included
-const TILE_ORDER = ["games", "wins", "streak", "day", "avg_place", "passed", "booms", "reaction", "answer", "points", "rejected", "spares", "chat", "typing"];
+const TILE_ORDER = ["games", "wins", "streak", "day", "elo", "avg_place", "passed", "booms", "reaction", "answer", "points", "rejected", "spares", "chat", "typing"];
 
 const UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
 
@@ -556,6 +557,13 @@ async function player(env: Env, name: string) {
 		const st = home.streaks as Record<string, unknown> | undefined;
 		if (st && (p.tiles.streak || p.tiles.day))
 			out.streaks = Object.fromEntries(Object.entries(st).filter(([k]) => (p.tiles.streak && /^(current|best)/.test(k)) || (p.tiles.day && k.startsWith("day_wins"))));
+	}
+	// rating won or lost a ranked game, on average: in all, in a win and in a loss
+	if (p.show.stats && p.tiles.elo) {
+		const d = ranked.filter((r) => r.delta != null && r.place != null);
+		const avg = (xs: typeof d) => (xs.length ? xs.reduce((a, r) => a + (r.delta as number), 0) / xs.length : null);
+		const won = d.filter((r) => r.place === 1), lost = d.filter((r) => (r.place as number) > 1);
+		if (d.length) out.stats = { ...((out.stats as object) ?? {}), elo: { avg: avg(d), win: avg(won), loss: avg(lost), n: d.length } };
 	}
 	// the records they are in, by the same lists the records page shows
 	if (p.held && p.show.records) {
