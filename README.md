@@ -55,6 +55,7 @@ Limits are in `src/limits.ts`, out of git: copy `src/limits.example.ts`, which f
 | `POST /api/login` | extension | A one time sign in link |
 | `GET /api/board` | site | Leaderboard, moves, playing now, news, taken off |
 | `GET /api/players?q=` | site | Search, part of a name is enough |
+| `GET /api/names` | extension | Every name change shown, for the queue skip |
 | `GET /api/player/<name>` | site | A player, as they chose to show it |
 | `GET /api/game/<id>` | site | A game: places, rounds, turns |
 | `GET /api/global?days=` | site | Players online, by hour, daily puzzle, recent games |

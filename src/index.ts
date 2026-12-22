@@ -433,6 +433,14 @@ async function board(env: Env) {
 
 // Players
 
+// Every name change the site shows, as [old, now], for the skip in the extension and userscript:
+// they get the whole list, so who someone skips stays in their browser.
+async function names(env: Env) {
+	const gone = await unseen(env);
+	const rows = (await env.DB.prepare("SELECT old, key FROM renames WHERE hide = 0 AND stale = 0 AND taken = 0").all<{ old: string; key: string }>()).results;
+	return json({ names: rows.filter((r) => !gone.has(r.old) && !gone.has(r.key)).map((r) => [r.old, r.key]) });
+}
+
 async function players(env: Env, url: URL) {
 	const q = norm(url.searchParams.get("q") ?? "");
 	const gone = await unseen(env);
@@ -1086,6 +1094,8 @@ async function handle(req: Request, env: Env, ctx: ExecutionContext): Promise<Re
 					return await cached(req, ctx, 60, () => board(env));
 				case "GET /players":
 					return await cached(req, ctx, 120, () => players(env, url));
+				case "GET /names":
+					return await cached(req, ctx, 600, () => names(env));
 				case "GET /player":
 					return parts[2] ? await cached(req, ctx, 60, () => player(env, parts[2])) : bad("send a name");
 				case "GET /game":
