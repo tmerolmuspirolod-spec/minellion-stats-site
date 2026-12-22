@@ -138,21 +138,15 @@ async function seat(req: Request, env: Env) {
 	const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM seats WHERE device = ? AND t > ?").bind(dev, Date.now() - 3600_000).first<number>("n");
 	if ((n ?? 0) >= 60) return bad("too many seats this hour", 429);
 	if (await overWrites(env.DB)) return bad("the site is full for today", 429);
-	// a room already open today goes on, a new one only while the day's rooms last
-	const midnight = new Date().setUTCHours(0, 0, 0, 0);
-	const known = await env.DB.prepare("SELECT 1 AS ok FROM seats WHERE code = ? AND t >= ? LIMIT 1").bind(code, midnight).first("ok");
-	if (!known) {
-		const rooms = await env.DB.prepare("SELECT COUNT(DISTINCT code) AS n FROM seats WHERE t >= ?").bind(midnight).first<number>("n");
-		if ((rooms ?? 0) >= limits().rooms) return bad("the site is full for today", 429);
-	}
 	const today = new Date().toISOString().slice(0, 10);
+	const room = env.ROOM.get(env.ROOM.idFromName(code));
+	// a room already open today goes on, a new one only while the day's rooms last
+	const rooms = Number(await env.DB.prepare("SELECT v FROM meta WHERE k = ?").bind(`rooms:${today}`).first<string>("v")) || 0;
+	if (rooms >= limits().rooms && !(await room.openedToday())) return bad("the site is full for today", 429);
 	await env.DB.batch([
 		env.DB.prepare("INSERT INTO seats (device, code, t) VALUES (?, ?, ?)").bind(dev, code, Date.now()),
 		env.DB.prepare("INSERT INTO device_days (device, day, seats) VALUES (?, ?, 1) ON CONFLICT (device, day) DO UPDATE SET seats = seats + 1").bind(dev, today),
-		// rooms opened a day, kept like the day's writes
-		...(known ? [] : [env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1").bind(`rooms:${today}`)]),
 	]);
-	const room = env.ROOM.get(env.ROOM.idFromName(code));
 	const status = await room.seat({ code, id, key, device: dev } satisfies Seat);
 	return json({ status });
 }

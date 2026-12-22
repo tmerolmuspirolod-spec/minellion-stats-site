@@ -80,6 +80,19 @@ export class Room extends DurableObject<Env> {
 		}
 	}
 
+	// whether the game let this room be followed today (UTC)
+	async openedToday(): Promise<boolean> {
+		return (await this.ctx.storage.get<string>("opened")) === new Date().toISOString().slice(0, 10);
+	}
+
+	// The day's rooms, kept like the day's writes: each room once a day, when it first connects.
+	private async count() {
+		if (await this.openedToday()) return;
+		const today = new Date().toISOString().slice(0, 10);
+		await this.ctx.storage.put("opened", today);
+		await this.env.DB.prepare("INSERT INTO meta (k, v) VALUES (?, '1') ON CONFLICT (k) DO UPDATE SET v = CAST(v AS INTEGER) + 1").bind(`rooms:${today}`).run();
+	}
+
 	private next(): (Seat & { tries: number }) | undefined {
 		const rows = this.ctx.storage.sql.exec<Seat & { tries: number }>(
 			"SELECT id, code, key, device, tries FROM seats WHERE dead = 0 AND tries < ? ORDER BY added DESC LIMIT 1", TRIES,
@@ -160,6 +173,7 @@ export class Room extends DurableObject<Env> {
 			return;
 		}
 		this.push("sse-connected", { id: 1 });
+		await this.count().catch((e) => console.error("count", String(e)));
 
 		const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 		let text = "";
