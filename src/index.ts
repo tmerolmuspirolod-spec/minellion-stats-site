@@ -287,7 +287,7 @@ async function unseen(env: Env): Promise<Set<string>> {
 
 // The leaderboard
 
-type BoardRow = { place: number; name: string; rating: number; games: number; wins: number; skin?: string | null; helmet?: string | null };
+type BoardRow = { place: number; name: string; rating: number; games: number; wins: number; skin?: string | null; helmet?: string | null; badges?: string[] };
 type News = { kind: string; name: string; data: Record<string, unknown> };
 
 // What changed from one leaderboard to the next: lines for the news, and the writes that keep
@@ -328,7 +328,7 @@ function changes(env: Env, t: number, prevT: number | null, prev: BoardRow[], ne
 	for (const p of prev) {
 		if (now.has(p.name.toLowerCase())) continue;
 		ops.push(
-			env.DB.prepare("UPDATE lb_names SET left_t = ?, last_t = ?, bar = ?, rating = ?, place = ? WHERE key = ?").bind(t, prevT, bar, p.rating, p.place, p.name.toLowerCase()),
+			env.DB.prepare("UPDATE lb_names SET left_t = ?, last_t = ?, bar = ?, rating = ?, place = ?, badges = ? WHERE key = ?").bind(t, prevT, bar, p.rating, p.place, p.badges?.length ? JSON.stringify(p.badges) : null, p.name.toLowerCase()),
 		);
 		// rated high enough to stay, so hidden, banned or renamed rather than pushed off
 		if (p.rating >= bar) news("gone", p.name, { rating: p.rating, place: p.place });
@@ -530,7 +530,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	const key = name.toLowerCase();
 	// everything in one go: the database is far from most visitors, each wait costs a round trip
 	const latestQ = env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").all();
-	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR, renamesR] = await env.DB.batch([
+	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR, renamesR, leftR] = await env.DB.batch([
 		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(key),
@@ -542,6 +542,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'player' AND key = ?").bind(key),
 		env.DB.prepare("SELECT t, prev_t, rating, games FROM board_points WHERE key = ? ORDER BY t").bind(key),
 		env.DB.prepare("SELECT old, key, old_name, name, until, taken, hide FROM renames WHERE (key = ?1 OR old = ?1) AND stale = 0 ORDER BY until DESC").bind(key),
+		env.DB.prepare("SELECT badges FROM lb_names WHERE key = ? AND left_t IS NOT NULL").bind(key),
 	]);
 	const latestR = await latestQ;
 	const hidden = (hiddenR.results as { name: string }[]).map((r) => r.name);
@@ -572,6 +573,8 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		skin: (home.skin as string) ?? last?.skin ?? row?.skin ?? null,
 		board: row,
 		board_t: latest?.t ?? null,
+		// off the leaderboard: the ones they had when they left it
+		badges: row ? (row.badges ?? []) : JSON.parse((leftR.results[0] as { badges: string | null } | undefined)?.badges ?? "[]"),
 		show: p.show,
 		tiles: p.tiles,
 		order: p.order,

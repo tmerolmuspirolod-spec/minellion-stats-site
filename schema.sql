@@ -136,7 +136,7 @@ CREATE TABLE IF NOT EXISTS days (
 );
 
 -- Everyone who has been on the leaderboard, as of their last change: when they last played,
--- and when they left it with the lowest rating still on it then.
+-- and when they left it with the lowest rating still on it then and the badges they had.
 CREATE TABLE IF NOT EXISTS lb_names (
     key TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -152,7 +152,8 @@ CREATE TABLE IF NOT EXISTS lb_names (
     last_played INTEGER,
     left_t INTEGER,
     last_t INTEGER,
-    bar REAL
+    bar REAL,
+    badges TEXT
 );
 CREATE INDEX IF NOT EXISTS lb_names_left ON lb_names (left_t);
 

@@ -429,7 +429,7 @@ async function showPlayer(name) {
     <div class="hero">
       ${head(p.skin, 88)}
       <div>
-        <h1 class="px sh">${esc(p.name)} ${badges(p.board?.badges)}${star(p.name)}</h1>
+        <h1 class="px sh">${esc(p.name)} ${badges(p.badges)}${star(p.name)}</h1>
         <div class="meta">
           ${p.board ? `<span class="acc">#${p.board.place}</span><span>${fmt(p.board.wins)} wins in ${fmt(p.board.games)} ranked</span>` : `<span>Not in the top 100</span>`}
           ${p.seen ? `<span>last seen ${ago(p.seen)}</span>` : ""}
