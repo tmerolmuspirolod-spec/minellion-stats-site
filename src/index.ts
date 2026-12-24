@@ -530,7 +530,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	const key = name.toLowerCase();
 	// everything in one go: the database is far from most visitors, each wait costs a round trip
 	const latestQ = env.HIST.prepare("SELECT t, rows FROM boards ORDER BY t DESC LIMIT 1").all();
-	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR, renamesR, leftR] = await env.DB.batch([
+	const [hiddenR, botsR, profileR, resultsR, snapR, pointsR, renamesR, leftR, rankedR] = await env.DB.batch([
 		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT hidden, show FROM profiles WHERE name = ?").bind(key),
@@ -543,6 +543,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		env.DB.prepare("SELECT t, prev_t, rating, games FROM board_points WHERE key = ? ORDER BY t").bind(key),
 		env.DB.prepare("SELECT old, key, old_name, name, until, taken, hide FROM renames WHERE (key = ?1 OR old = ?1) AND stale = 0 ORDER BY until DESC").bind(key),
 		env.DB.prepare("SELECT badges FROM lb_names WHERE key = ? AND left_t IS NOT NULL").bind(key),
+		env.DB.prepare(RANKED),
 	]);
 	const latestR = await latestQ;
 	const hidden = (hiddenR.results as { name: string }[]).map((r) => r.name);
@@ -615,6 +616,11 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		if (st && (p.tiles.streak || p.tiles.day))
 			out.streaks = Object.fromEntries(Object.entries(st).filter(([k]) => (p.tiles.streak && /^(current|best)/.test(k)) || (p.tiles.day && k.startsWith("day_wins"))));
 	}
+	if (p.show.stats && p.tiles.streak) {
+		const all = rankedFrom(rankedR.results);
+		const mine = all?.players.find((x) => x.name.toLowerCase() === key);
+		if (all && mine) out.ranked_streak = { current: mine.streak, best: mine.best, best_t: mine.best_t, since: all.since };
+	}
 	// the records they are in, by the same lists the records page shows
 	if (p.held && p.show.records) {
 		const r = await recordList(env);
@@ -679,6 +685,12 @@ async function game(env: Env, id: string) {
 	return json(v);
 }
 
+// Everyone who has been on the leaderboard, as home last sent them: their ranked games and wins and
+// their win streaks since `since`, worked out from how those went up. bot: has no records.
+type Ranked = { since: number; players: { name: string; skin: string | null; games: number; wins: number; streak: number; best: number; best_t: number; bot?: boolean }[] };
+const RANKED = "SELECT data FROM snapshots WHERE kind = 'site' AND key = 'ranked'";
+const rankedFrom = (rows: unknown[]): Ranked | null => (rows[0] ? (JSON.parse((rows[0] as { data: string }).data) as Ranked) : null);
+
 // Records: what home worked out from every game the site shows and from its leaderboards. Five to a list, without hidden players, players who turned records off
 // and players taken off the leaderboard: they left it with a rating that would still be on it,
 // which can mean they were removed for cheating.
@@ -686,12 +698,13 @@ async function records(env: Env) {
 	return json(await recordList(env));
 }
 async function recordList(env: Env): Promise<Record<string, unknown>> {
-	const [snapR, hiddenR, botsR, outR, goneR] = await env.DB.batch([
+	const [snapR, hiddenR, botsR, outR, goneR, rankedR] = await env.DB.batch([
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
 		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
+		env.DB.prepare(RANKED),
 	]);
 	const hide = new Set([...hiddenR.results, ...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
@@ -700,6 +713,17 @@ async function recordList(env: Env): Promise<Record<string, unknown>> {
 	const out: Record<string, unknown> = { t: snap?.t ?? null };
 	const keep = (list: unknown) => ((list as { name?: string }[]) ?? []).filter((r) => r.name && !hide.has(r.name.toLowerCase())).slice(0, 5);
 	for (const [k, v] of Object.entries(snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {})) out[k] = keep(v);
+	const ranked = rankedFrom(rankedR.results);
+	if (ranked) {
+		type P = Ranked["players"][number];
+		const from = ranked.players.filter((p) => !p.bot);
+		const top = (v: (p: P) => number, x: (p: P) => object) =>
+			keep(from.filter((p) => v(p) > 1).sort((a, b) => v(b) - v(a) || a.best_t - b.best_t).map((p) => ({ name: p.name, skin: p.skin, v: v(p), ...x(p) })));
+		out.ranked_since = ranked.since;
+		out.ranked_streak = top((p) => p.best, (p) => ({ t: p.best_t, now: p.streak === p.best }));
+		out.ranked_wins = top((p) => p.wins, (p) => ({ wins: p.wins, games: p.games }));
+		out.ranked_games = top((p) => p.games, (p) => ({ wins: p.wins, games: p.games }));
+	}
 	return out;
 }
 
@@ -876,7 +900,7 @@ async function sync(req: Request, env: Env, url: URL, parts: string[]) {
 				}
 				ops.push(put.bind(i.kind, key, Date.now(), JSON.stringify(i.data)));
 				// new records show at once, not when the cached ones run out
-				if (i.kind === "site" && key === "records") await caches.default.delete(new Request(new URL("/api/records", req.url)));
+				if (i.kind === "site" && (key === "records" || key === "ranked")) await caches.default.delete(new Request(new URL("/api/records", req.url)));
 				if (i.kind === "player") {
 					const s = (i.data.stats ?? {}) as Record<string, number | null>;
 					const ranked = (i.data.ranked ?? []) as { rating: number | null }[];

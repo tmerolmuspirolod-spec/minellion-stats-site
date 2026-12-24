@@ -444,6 +444,9 @@ async function showPlayer(name) {
     chat: has("chats") && tile("Chat", s.games ? fmt(s.chats / s.games, 1) : "-", `lines a game, ${fmt(s.chats)} in all`),
     typing: p.show.typing && ty && tile("Typing", `${fmt(ty.wpm)}<small> wpm</small>`, `${fmt(ty.cps, 1)} keys a second`),
   } : {};
+  // next to the streak over the games seen here
+  const rs = p.ranked_streak;
+  if (rs) T.streak = (T.streak || "") + tile("Ranked streak", fmt(rs.current), rs.best ? `best ${fmt(rs.best)}, ${day(rs.best_t)}` : `since ${day(rs.since)}`);
   const tiles = (p.tile_order ?? TILES.map(([k]) => k)).map((k) => T[k]).filter(Boolean);
   const parts = {
     rating: p.show.rating ? `<h2>Rating</h2>${r.length > 1 ? `<div class="chart" id="chart"></div>` : `<div class="empty">The graph starts after two ranked games or two leaderboards.</div>`}` : "",
@@ -637,10 +640,13 @@ const span = (ms) => {
 };
 const REC = [
   ["top", "Longest at #1", "on the leaderboard, in all", (r) => span(r.v), (r) => (Date.now() - r.t < 15 * 60_000 ? `<span class="acc">#1 now</span>` : `until ${day(r.t)}`)],
-  ["streak", "Longest win streak", "wins in a row", (r) => fmt(r.v)],
+  ["streak", "Longest win streak", "games seen here", (r) => fmt(r.v)],
+  ["ranked_streak", "Longest ranked streak", (r) => (r.ranked_since ? `since ${day(r.ranked_since)}` : ""), (r) => fmt(r.v), (r) => (r.now ? `<span class="acc">going on</span>` : day(r.t))],
   ["day", "Most wins in a day", "UTC days", (r) => fmt(r.v), (r) => (r.date ? day(Date.parse(r.date)) : "")],
   ["wins", "Most wins", "games seen here", (r) => fmt(r.v), (r) => `${pct(r.wins, r.games)} of ${fmt(r.games)}`],
   ["games", "Most games", "games seen here", (r) => fmt(r.v), (r) => `${fmt(r.wins)} wins`],
+  ["ranked_wins", "Most ranked wins", "on the leaderboard", (r) => fmt(r.v), (r) => `${pct(r.wins, r.games)} of ${fmt(r.games)}`],
+  ["ranked_games", "Most ranked games", "on the leaderboard", (r) => fmt(r.v), (r) => `${fmt(r.wins)} wins`],
   ["gain", "Biggest rating gain", "in one ranked game", (r) => `<span class="good">+${fmt(r.v)}</span>`],
   ["points", "Most points", "in one game", (r) => fmt(r.v)],
   ["longest", "Longest game won", "rounds", (r) => fmt(r.v)],
@@ -654,7 +660,7 @@ async function showRecords() {
     <div class="tools"><h1 class="px sh">Records</h1>${r.t ? `<span class="note">updated ${ago(r.t)}</span>` : ""}</div>
     <div class="recs">${REC.map(([k, title, sub, val, note]) => {
       const list = r[k] ?? [];
-      return `<div class="rec"><div class="rh"><span>${title}</span><span class="dim">${sub}</span></div>${list.length ? list.map((x, i) => {
+      return `<div class="rec"><div class="rh"><span>${title}</span><span class="dim">${typeof sub === "function" ? sub(r) : sub}</span></div>${list.length ? list.map((x, i) => {
         const href = x.game ? glink(x.game) : plink(x.name);
         const side = note ? note(x) : x.t ? day(x.t) : "";
         return `<a class="rr${i === 0 ? " first" : ""}" href="${esc(href)}"><span class="px ${medal(i + 1)}">${i + 1}</span>${head(x.skin, i === 0 ? 32 : 22)}<span class="nm">${esc(x.name)}</span><span class="dim">${side ?? ""}</span><span class="rv">${val(x)}</span></a>`;
