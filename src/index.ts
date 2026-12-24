@@ -79,7 +79,12 @@ const HIDDEN = "SELECT name FROM profiles WHERE hidden = 1 UNION SELECT old AS n
 async function cached(req: Request, ctx: ExecutionContext, seconds: number, make: () => Promise<Response>): Promise<Response> {
 	const key = new Request(req.url, { method: "GET" });
 	const hit = await caches.default.match(key);
-	if (hit) return hit;
+	if (hit) {
+		// the edge hands its copy back with the zone's four hours for browsers
+		const out = new Response(hit.body, hit);
+		out.headers.set("cache-control", `public, max-age=${seconds}`);
+		return out;
+	}
 	const res = await make();
 	if (res.status !== 200) return res;
 	const out = new Response(res.body, res);
