@@ -698,13 +698,14 @@ async function records(env: Env) {
 	return json(await recordList(env));
 }
 async function recordList(env: Env): Promise<Record<string, unknown>> {
-	const [snapR, hiddenR, botsR, outR, goneR, rankedR] = await env.DB.batch([
+	const [snapR, hiddenR, botsR, outR, goneR, rankedR, offR] = await env.DB.batch([
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
 		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
 		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
 		env.DB.prepare(RANKED),
+		env.DB.prepare("SELECT key FROM lb_names WHERE left_t IS NOT NULL"),
 	]);
 	const hide = new Set([...hiddenR.results, ...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
@@ -716,7 +717,9 @@ async function recordList(env: Env): Promise<Record<string, unknown>> {
 	const ranked = rankedFrom(rankedR.results);
 	if (ranked) {
 		type P = Ranked["players"][number];
-		const from = ranked.players.filter((p) => !p.bot);
+		// only who is on the leaderboard now, whatever the reason they left it
+		const off = new Set(offR.results.map((r) => (r as { key: string }).key));
+		const from = ranked.players.filter((p) => !p.bot && !off.has(p.name.toLowerCase()));
 		const top = (v: (p: P) => number, x: (p: P) => object) =>
 			keep(from.filter((p) => v(p) > 1).sort((a, b) => v(b) - v(a) || a.best_t - b.best_t).map((p) => ({ name: p.name, skin: p.skin, v: v(p), ...x(p) })));
 		out.ranked_since = ranked.since;
