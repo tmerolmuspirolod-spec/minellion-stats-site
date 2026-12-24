@@ -159,8 +159,11 @@ function chart(el, pts, o) {
     const svg = $("svg", el), cross = $(".cross", el), dot = $(".dotx", el), tip = $(".tip", el);
     const hide = () => { cross.style.display = dot.style.display = tip.style.display = "none"; };
     let at = -1;
-    svg.addEventListener("pointerleave", hide);
-    svg.addEventListener("pointermove", (e) => {
+    // a finger leaves the tip up when it lifts, a tap elsewhere hides it
+    let finger = false;
+    svg.addEventListener("pointerleave", (e) => { if (e.pointerType !== "touch") hide(); });
+    const point = (e) => {
+      finger = e.pointerType === "touch";
       const box = svg.getBoundingClientRect();
       const mx = ((e.clientX - box.left) * W) / box.width;
       const i = (at = Math.max(0, Math.min(pts.length - 1, Math.round(((mx - L) * (pts.length - 1)) / (W - L - R)))));
@@ -168,22 +171,51 @@ function chart(el, pts, o) {
       cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i));
       dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(p.v));
       cross.style.display = dot.style.display = tip.style.display = "";
-      tip.innerHTML = o.tip(p);
-      tip.style.left = `${box.left - el.getBoundingClientRect().left + (x(i) * box.width) / W}px`;
+      const href = finger && o.click && o.click(p);
+      tip.innerHTML = o.tip(p) + (href ? `<a href="${href}">Open the game</a>` : "");
+      tip.classList.toggle("touch", !!href);
+      tip.style.left = "0";
+      tip.style.left = `${inView(box.left + (x(i) * box.width) / W, tip) - el.getBoundingClientRect().left}px`;
       tip.style.top = `${box.top - el.getBoundingClientRect().top + (y(p.v) * box.height) / H}px`;
       svg.style.cursor = o.click && o.click(p) ? "pointer" : "";
-    });
-    if (o.click) svg.addEventListener("click", () => { const h = at >= 0 && o.click(pts[at]); if (h) go(h); });
+    };
+    svg.addEventListener("pointermove", point);
+    svg.addEventListener("pointerdown", point);
+    if (o.click) svg.addEventListener("click", () => { if (finger) return; const h = at >= 0 && o.click(pts[at]); if (h) go(h); });
   };
   draw();
   let w = el.clientWidth;
   new ResizeObserver(() => { if (el.clientWidth !== w) { w = el.clientWidth; draw(); } }).observe(el);
 }
 
+// the middle of a tip, kept so all of it is on the screen
+const inView = (x, tip) => { const half = tip.offsetWidth / 2 + 4; return Math.max(half, Math.min(document.documentElement.clientWidth - half, x)); };
+
+// A finger has no hover: a tap on a bar, a turn or a badge shows what the mouse gets as its title.
+const TAPS = ".bars .b, table.turns td.c, .hero .badge, .hero b.old";
+let byTouch = false;
+document.addEventListener("pointerdown", (e) => {
+  byTouch = e.pointerType === "touch";
+  $(".tip.fix")?.remove();
+  document.querySelectorAll(".chart").forEach((c) => c.contains(e.target) || $("svg", c)?.dispatchEvent(new Event("pointerleave")));
+}, true);
+document.addEventListener("click", (e) => {
+  const at = byTouch && e.target.closest(TAPS);
+  if (!at) return;
+  const lines = at.title ? [at.title] : [...at.querySelectorAll("[title]")].map((x) => x.title);
+  if (!lines.length) return;
+  const tip = Object.assign(document.createElement("div"), { className: "tip fix", innerHTML: lines.map(esc).join("<br>") });
+  document.body.append(tip);
+  const b = at.getBoundingClientRect();
+  tip.style.left = `${inView(b.left + b.width / 2, tip)}px`;
+  tip.style.top = `${b.top}px`;
+});
+window.addEventListener("scroll", () => $(".tip.fix")?.remove(), { passive: true });
+
 // Bars, one per label, the value on hover.
 function bars(items, tipFn) {
   const hi = Math.max(1, ...items.map((b) => b.v ?? 0));
-  return `<div class="bars">${items.map((b) => `<div class="b" title="${esc(tipFn(b))}"><div class="col"><i style="height:${((b.v ?? 0) * 100) / hi}%"></i></div><span>${esc(b.label)}</span></div>`).join("")}</div>`;
+  return `<div class="bars${items.some((b) => String(b.label).length > 2) ? " long" : ""}">${items.map((b) => `<div class="b" title="${esc(tipFn(b))}"><div class="col"><i style="height:${((b.v ?? 0) * 100) / hi}%"></i></div><span>${esc(b.label)}</span></div>`).join("")}</div>`;
 }
 
 const strip = (items) => `<div class="strip">${items.map(([k, v, sub]) => `<div><div class="k">${k}</div><div class="v px sh">${v}</div><div class="dim sub">${sub ?? ""}</div></div>`).join("")}</div>`;
@@ -206,7 +238,7 @@ async function showBoard() {
       ${head(r.skin, r.place === 1 ? 96 : 72)}
       <div class="name px sh${r.place === 1 ? " t6" : ""}">${esc(r.name)}</div>
       <div class="rt px sh ${tierAt(r)}">${fmt(r.rating)}</div>
-      <div class="meta">${fmt(r.wins)} wins in ${fmt(r.games)} · ${pct(r.wins, r.games)}</div>
+      <div class="meta">${fmt(r.wins)} wins in ${fmt(r.games)}<span class="hide-s"> · ${pct(r.wins, r.games)}</span></div>
       <div class="meta">${m ? `${up(m.change) || "±0"} today` : "&nbsp;"}</div>
     </a>`;
   };
@@ -228,7 +260,7 @@ async function showBoard() {
     { k: "wins", label: "Wins", n: true, cls: "hide-s" },
     { k: "games", label: "Games", n: true, cls: "hide-s" },
     { k: "rate", label: "Win rate", n: true, v: (r) => (r.games ? r.wins / r.games : 0), html: (r) => `${pct(r.wins, r.games)}<span class="bar hide-s"><i style="width:${r.games ? (100 * r.wins) / r.games : 0}%"></i></span>` },
-    { k: "change", label: "24 h", n: true, v: (r) => moved.get(r.name)?.change ?? null, html: (r) => { const m = moved.get(r.name); return m ? `${up(m.change)} <span class="dim">${m.played} ${m.played === 1 ? "game" : "games"}</span>` : ""; } },
+    { k: "change", label: "24 h", n: true, v: (r) => moved.get(r.name)?.change ?? null, html: (r) => { const m = moved.get(r.name); return m ? `${up(m.change)} <span class="dim hide-s">${m.played} ${m.played === 1 ? "game" : "games"}</span>` : ""; } },
   ], { name: "lb", sort: "place", desc: false, href: (r) => plink(r.name), rowCls: (r) => (isStar(r.name) ? "starred" : ""), empty: "No leaderboard yet." });
   $("#flt").addEventListener("input", (e) => {
     const q = e.target.value.trim().toLowerCase();
@@ -245,7 +277,7 @@ async function showBoard() {
 
   table($("#fresh"), b.fresh, [
     { k: "name", label: "Player", v: (r) => r.name.toLowerCase(), html: (r) => who(r.name, r.skin) },
-    { k: "at", label: "Joined at", n: true, desc: false, html: (r) => `<span class="dim px">#${r.at}</span>` },
+    { k: "at", label: "Joined at", n: true, cls: "hide-s", desc: false, html: (r) => `<span class="dim px">#${r.at}</span>` },
     { k: "place", label: "Now", n: true, desc: false, html: (r) => `<span class="px">#${r.place}</span>` },
     { k: "rating", label: "Rating", n: true, html: (r) => `<span class="px ${tier(r.rating)}">${fmt(r.rating)}</span>` },
     { k: "t", label: "When", n: true, html: (r) => `<span class="dim" title="${when(r.t)}">${ago(r.t)}</span>` },
@@ -369,7 +401,7 @@ async function showPlayers() {
   $("#psort").addEventListener("change", (e) => { psort = e.target.value; draw(); });
   $("#pstars").addEventListener("click", () => { onlyStars = !onlyStars; $("#pstars").classList.toggle("on", onlyStars); draw(); });
   onStars = () => { if ($("#pl")) draw(); };
-  if (toSearch) $("#pq").focus({ preventScroll: true });
+  if (toSearch && !matchMedia("(pointer: coarse)").matches) $("#pq").focus({ preventScroll: true });
   await load();
 }
 let onStars = null;
@@ -557,18 +589,20 @@ async function showGame(id) {
         return `<td class="c${gone ? " gone" : ""}"><span class="slots" style="width:${slots * 12}px">${cells.map(([, res, ms, pt]) => `<i class="tn ${res || "none"}" title="${esc(`Round ${rounds[r] ?? r + 1}: ${TURN[res] ?? "?"}${ms != null ? ` in ${secs(ms)}` : ""}${pt != null ? `, ${pt} points` : ""}`)}"></i>`).join("")}</span></td>`;
       }).join("")}</tr>`).join("")}</tbody>
     </table></div>` : ""}`;
+  const result = (p) => `${OUT[p.out] ?? ""}${p.out !== "won" && p.last_round ? ` in round ${p.last_round}` : ""}`;
+  const left = (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.max(0, Math.min(p.lives, 10)))}</span>` : "");
   table($("#places"), players, [
     { k: "place", label: "#", cls: "pl px", desc: false, html: (p) => `<span class="${medal(p.place)}">${p.place ?? "-"}</span>` },
-    { k: "name", label: "Player", v: (p) => p.name.toLowerCase(), html: (p) => who(p.name, p.skin) },
-    { k: "out", label: "Result", v: (p) => p.place ?? 99, desc: false, html: (p) => `<span class="${p.out === "won" ? "acc" : "dim"}">${OUT[p.out] ?? ""}${p.out !== "won" && p.last_round ? ` in round ${p.last_round}` : ""}</span>` },
-    ...(hearts ? [{ k: "lives", label: "Hearts left", n: true, html: (p) => (p.lives ? `<span class="bad">${"♥".repeat(Math.max(0, Math.min(p.lives, 10)))}</span>` : "") }] : []),
+    { k: "name", label: "Player", v: (p) => p.name.toLowerCase(), html: (p) => `${who(p.name, p.skin)}<div class="show-s ${p.out === "won" ? "acc" : "dim"}">${result(p)} ${left(p)}${p.rating != null ? ` <span class="${tier(p.rating)}">${fmt(p.rating)}</span>` : ""}</div>` },
+    { k: "out", label: "Result", cls: "hide-s", v: (p) => p.place ?? 99, desc: false, html: (p) => `<span class="${p.out === "won" ? "acc" : "dim"}">${result(p)}</span>` },
+    ...(hearts ? [{ k: "lives", label: "Hearts left", n: true, cls: "hide-s", html: left }] : []),
     ...(turns.length ? [
-      { k: "passes", label: "Passed", n: true, html: (p) => (p.turns ? `${fmt(p.passes)}<span class="dim"> / ${fmt(p.turns)}</span>` : "") },
+      { k: "passes", label: "Passed", n: true, html: (p) => (p.turns ? `${fmt(p.passes)}<span class="dim hide-s"> / ${fmt(p.turns)}</span>` : "") },
       { k: "avg", label: "Answer time", n: true, desc: false, html: (p) => (p.avg != null ? secs(p.avg) : "") },
-      { k: "points", label: "Points", n: true, html: (p) => (p.points != null ? fmt(p.points) : "") },
+      { k: "points", label: "Points", n: true, cls: rated ? "hide-s" : "", html: (p) => (p.points != null ? fmt(p.points) : "") },
     ] : []),
     ...(rated ? [
-      { k: "rating", label: "Rating", n: true, html: (p) => (p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : "") },
+      { k: "rating", label: "Rating", n: true, cls: "hide-s", html: (p) => (p.rating != null ? `<span class="px ${tier(p.rating)}">${fmt(p.rating)}</span>` : "") },
       { k: "delta", label: "Change", n: true, html: (p) => up(p.delta) },
     ] : []),
   ], { name: "places", sort: "place", desc: false, href: (p) => p.link && plink(p.name) });
@@ -766,7 +800,7 @@ function card(n) {
         <a class="acc" href="${plink(n.name)}">Open my page</a></div>
       <div class="mbody">
         <div class="mrow top"><div class="mk">My page<div class="dim">top to bottom</div></div><div class="grow"><div class="lay">${st.order.map(sec).join("")}</div></div></div>
-        <div class="mrow top"><div class="mk">Stats<div class="dim">${shown} shown</div></div><div class="grow"><div class="mtiles">${st.tile_order.map((k) => `<button data-t="${k}" data-k="${k}" class="${tileOn(k) ? "on" : ""}">${TILES.find((x) => x[0] === k)?.[1] ?? k}</button>`).join("")}</div></div></div>
+        <div class="mrow top"><div class="mk">Stats<div class="dim">${shown} shown</div><div class="dim show-s">hold one to move it</div></div><div class="grow"><div class="mtiles">${st.tile_order.map((k) => `<button data-t="${k}" data-k="${k}" class="${tileOn(k) ? "on" : ""}">${TILES.find((x) => x[0] === k)?.[1] ?? k}</button>`).join("")}</div></div></div>
         ${n.was?.length ? `<div class="mrow top"><div class="mk">Old names<div class="dim">${n.was.filter((w) => w.on).length} shown</div></div><div class="grow"><div class="mnames">${n.was.map((w, i) => `<button data-old="${i}" class="${w.on ? "on" : ""}">${esc(w.name)}</button>`).join("")}</div>
           <div class="dim" style="margin-top:8px">A hidden one is not on your page or in search, and its old link stops working.</div></div></div>` : ""}
         <div class="mrow top"><div class="mk">Records</div><div class="grow"><div class="lay two-up">
@@ -789,16 +823,21 @@ function card(n) {
   };
   // dragging a part: past a few pixels it follows the pointer and the others make room, and
   // the click that ends it does not toggle anything
-  let dragged = false;
+  let dragged = false, holding = false;
   el.onpointerdown = (e) => {
     if (e.button !== 0) return;
     const item = e.target.closest(".lrow, .mtiles > button");
     if (!item) return;
+    // a finger scrolls the page too: a part moves by its grip, a tile once held for a moment
+    const finger = e.pointerType === "touch";
+    if (finger && item.matches(".lrow") && !e.target.closest(".grip")) return;
+    const hold = finger && !item.matches(".lrow") && setTimeout(() => { on = holding = true; item.classList.add("drag"); }, 300);
     const box = item.parentElement, x0 = e.clientX, y0 = e.clientY;
     const key = box.classList.contains("mtiles") ? "tile_order" : "order";
     let on = false;
     const move = (ev) => {
       if (!on) {
+        if (hold) return;
         if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
         on = true;
         item.classList.add("drag");
@@ -811,8 +850,11 @@ function card(n) {
       box.insertBefore(item, list.indexOf(over) < list.indexOf(item) ? over : over.nextElementSibling);
     };
     const up = () => {
+      clearTimeout(hold);
+      holding = false;
       removeEventListener("pointermove", move);
       removeEventListener("pointerup", up);
+      removeEventListener("pointercancel", up);
       if (!on) return;
       dragged = true;
       setTimeout(() => (dragged = false));
@@ -822,7 +864,10 @@ function card(n) {
     };
     addEventListener("pointermove", move);
     addEventListener("pointerup", up);
+    addEventListener("pointercancel", up);
   };
+  el.ontouchmove = (e) => { if (holding) e.preventDefault(); };
+  el.oncontextmenu = (e) => { if (holding) e.preventDefault(); };
   el.onclick = async (e) => {
     if (dragged) return;
     const t = e.target.closest("button");
