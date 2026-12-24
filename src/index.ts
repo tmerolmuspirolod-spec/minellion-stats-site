@@ -545,7 +545,8 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 			   (SELECT lower(value) FROM json_each(COALESCE((SELECT v FROM meta WHERE k = 'bots'), '[]')))) ORDER BY t`,
 		).bind(name),
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'player' AND key = ?").bind(key),
-		env.DB.prepare("SELECT t, prev_t, rating, games FROM board_points WHERE key = ? ORDER BY t").bind(key),
+		env.DB.prepare(`SELECT key, t, prev_t, rating, games FROM board_points
+			 WHERE key = ?1 OR key IN (SELECT old FROM renames WHERE key = ?1 AND taken = 0 AND stale = 0 AND hide = 0) ORDER BY t`).bind(key),
 		env.DB.prepare("SELECT old, key, old_name, name, until, taken, hide FROM renames WHERE (key = ?1 OR old = ?1) AND stale = 0 ORDER BY until DESC").bind(key),
 		env.DB.prepare("SELECT badges FROM lb_names WHERE key = ? AND left_t IS NOT NULL").bind(key),
 		env.DB.prepare(RANKED),
@@ -564,7 +565,12 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	const results = resultsR.results as { game: string; t: number; ranked: number; players: number; place: number; rating: number; delta: number; name: string; skin: string }[];
 	const snap = snapR.results[0] as { t: number; data: string } | undefined;
 	const latest = latestR.results[0] as { t: number; rows: string } | undefined;
-	const row = ((latest ? JSON.parse(latest.rows) : []) as BoardRow[]).find((r) => r.name.toLowerCase() === key) ?? null;
+	const rows = (latest ? JSON.parse(latest.rows) : []) as BoardRow[];
+	const on = (k: string) => rows.find((r) => r.name.toLowerCase() === k);
+	// the leaderboard keeps an account's first name while its player goes by a new one
+	const olds = renames.filter((r) => r.key === key && !r.taken && !r.hide && !hidden.includes(r.old) && !bots.includes(r.old)).map((r) => r.old);
+	const lb = on(key) ? key : (olds.find(on) ?? key);
+	const row = on(lb) ?? null;
 	if (!results.length && !snap && !row) return bad("no such player", 404);
 	const home = snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {};
 	const last = results.at(-1);
@@ -595,7 +601,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
 		((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
 	).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
-	const fromBoard = boardPoints(pointsR.results as { t: number; prev_t: number | null; rating: number; games: number }[], ranked);
+	const fromBoard = boardPoints((pointsR.results as { key: string; t: number; prev_t: number | null; rating: number; games: number }[]).filter((r) => r.key === key || r.key === lb), ranked);
 	if (p.show.rating) out.ratings = [...ranked, ...fromBoard].sort((a, b) => a.t - b.t);
 	// last seen: a game here, or the leaderboard showing them play
 	out.seen = Math.max(
@@ -623,7 +629,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	}
 	if (p.show.stats && p.tiles.streak) {
 		const all = rankedFrom(rankedR.results);
-		const mine = all?.players.find((x) => x.name.toLowerCase() === key);
+		const mine = all?.players.find((x) => x.name.toLowerCase() === lb);
 		if (all && mine) out.ranked_streak = { current: mine.streak, best: mine.best, best_t: mine.best_t, since: all.since };
 	}
 	// the records they are in, by the same lists the records page shows
@@ -632,7 +638,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 		out.held = Object.entries(r)
 			.filter(([, v]) => Array.isArray(v))
 			.flatMap(([k, v]) => {
-				const i = (v as { name: string }[]).findIndex((x) => x.name.toLowerCase() === key);
+				const i = (v as { name: string }[]).findIndex((x) => [key, lb].includes(x.name.toLowerCase()));
 				return i >= 0 ? [{ k, place: i + 1 }] : [];
 			})
 			.sort((a, b) => a.place - b.place);
