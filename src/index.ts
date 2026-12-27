@@ -292,7 +292,9 @@ async function unseen(env: Env): Promise<Set<string>> {
 
 // The leaderboard
 
-type BoardRow = { place: number; name: string; rating: number; games: number; wins: number; skin?: string | null; helmet?: string | null; badges?: string[] };
+type BoardRow = { place: number; name: string; rating: number; games: number; wins: number; skin?: string | null; helmet?: string | null; badges?: string[]; wear?: Record<string, string> };
+// The shop's styles are only kept for home: off every page, and no reason to store a leaderboard again.
+const plain = ({ wear: _, ...r }: BoardRow): BoardRow => r;
 type News = { kind: string; name: string; data: Record<string, unknown> };
 
 // What changed from one leaderboard to the next: lines for the news, and the writes that keep
@@ -346,7 +348,7 @@ async function storeBoard(env: Env, t: number, rows: BoardRow[]): Promise<boolea
 	const text = JSON.stringify(rows);
 	if (await env.HIST.prepare("SELECT 1 AS ok FROM boards WHERE t = ?").bind(t).first("ok")) return false;
 	const prev = await env.HIST.prepare("SELECT t, rows FROM boards WHERE t < ? ORDER BY t DESC LIMIT 1").bind(t).first<{ t: number; rows: string }>();
-	if (prev?.rows === text) return false;
+	if (prev && JSON.stringify((JSON.parse(prev.rows) as BoardRow[]).map(plain)) === JSON.stringify(rows.map(plain))) return false;
 	await env.HIST.prepare("INSERT OR IGNORE INTO boards (t, rows) VALUES (?, ?)").bind(t, text).run();
 	const ops = changes(env, t, prev?.t ?? null, prev ? JSON.parse(prev.rows) : [], rows);
 	for (let i = 0; i < ops.length; i += 100) await env.DB.batch(ops.slice(i, i + 100));
@@ -398,7 +400,7 @@ async function board(env: Env) {
 	const nowBy = new Set(now.map((r) => r.name.toLowerCase()));
 	const rows = now.map((r) => {
 		const p = thenBy.get(r.name.toLowerCase());
-		return { ...r, was: p ? { place: p.place, rating: p.rating, games: p.games, wins: p.wins } : null };
+		return { ...plain(r), was: p ? { place: p.place, rating: p.rating, games: p.games, wins: p.wins } : null };
 	});
 	const moves = rows
 		.filter((r) => r.was && r.was.games !== r.games)
@@ -583,7 +585,7 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	const out: Record<string, unknown> = {
 		name: (home.name as string) ?? last?.name ?? row?.name ?? name,
 		skin: (home.skin as string) ?? last?.skin ?? row?.skin ?? null,
-		board: row,
+		board: row && plain(row),
 		board_t: latest?.t ?? null,
 		// off the leaderboard: the ones they had when they left it
 		badges: row ? (row.badges ?? []) : JSON.parse((leftR.results[0] as { badges: string | null } | undefined)?.badges ?? "[]"),
@@ -1034,7 +1036,7 @@ async function poll(env: Env) {
 	const now = Date.now();
 	const [lb, rooms, today] = await Promise.allSettled([get("/api/party/leaderboard"), get("/api/party/rooms"), get("/api/today")]);
 	if (lb.status === "fulfilled") {
-		const rows = ((lb.value.rows ?? []) as BoardRow[]).map((r) => ({ place: r.place, name: r.name, rating: r.rating, games: r.games, wins: r.wins, skin: r.skin ?? null, helmet: r.helmet ?? null }));
+		const rows = ((lb.value.rows ?? []) as BoardRow[]).map((r) => ({ place: r.place, name: r.name, rating: r.rating, games: r.games, wins: r.wins, skin: r.skin ?? null, helmet: r.helmet ?? null, wear: r.wear }));
 		if (rows.length && !(await overHist(env.DB))) await storeBoard(env, now, rows);
 	} else console.error("leaderboard", String(lb.reason));
 	if (rooms.status === "fulfilled") {
