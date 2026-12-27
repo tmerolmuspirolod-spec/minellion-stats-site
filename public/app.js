@@ -741,7 +741,7 @@ async function showMe() {
     <h2>Skip in queue <span class="dim lc">ranked matches with them are left before they start, by the extension or userscript. Kept in this browser</span></h2>
     <div class="skip"><input id="skq" placeholder="Find a player" autocomplete="off" spellcheck="false"><div id="skres"></div><div id="skl"></div></div>
     <h2>Customiser <span class="dim lc">changes how minellion.io looks for you</span></h2>
-    <p><a class="acc" href="/minellion-customiser.user.js">Install or update the userscript</a></p>
+    <p class="prose"><a class="acc" href="/minellion-customiser.user.js">Install or update the userscript</a></p>
     <div class="toast" id="toast"></div>`;
   let skT, skN = 0;
   $("#skq").addEventListener("input", (e) => {
