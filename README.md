@@ -14,7 +14,7 @@ The userscript in [minellion-stats](../minellion-stats) sends the seat a player 
 | `scripts/cf.sh` | Runs wrangler against the real account from `deploy.env` |
 | `scripts/db-pull.sh` | Copies the live database into the local one |
 | `scripts/local-login.sh` | A sign in link for the local site, for the names given |
-| `scripts/client.sh` | Copies the userscript and zips the extension from the minellion-stats repo |
+| `scripts/client.sh` | Copies the userscript and zips the extension from the minellion-stats repo, and copies the customiser from [minellion-customiser](../minellion-customiser) |
 
 ## Test locally
 

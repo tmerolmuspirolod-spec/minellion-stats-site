@@ -1,7 +1,9 @@
 node_modules/
 .wrangler/
 .dev.vars
-# copied from the minellion-stats repo by npm run client
+# copied from the minellion-stats and minellion-customiser repos by npm run client
+public/minellion-customiser.user.js
+public/customiser/
 public/minellion-stats.user.js
 public/minellion-stats-ext.zip
 deploy.env
