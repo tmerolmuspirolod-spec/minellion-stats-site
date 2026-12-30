@@ -576,9 +576,13 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	if (!results.length && !snap && !row) return bad("no such player", 404);
 	const home = snap ? (JSON.parse(snap.data) as Record<string, unknown>) : {};
 	const last = results.at(-1);
-	// the site's own results, and home's for games it was not in. Two copies of one game end within two minutes
+	// the site's own results, and home's for games it was not in. Two copies of one game end within two minutes.
+	// Home also has the rating change of a game the site's own room did not get one from
 	const merge = (own: Line[], from: Line[]) => {
-		const out = own.slice();
+		const out = own.map((o) => {
+			const h = o.delta == null ? from.find((h) => h.delta != null && (h.id === o.id || Math.abs(o.t - h.t) < 120_000)) : undefined;
+			return h ? { ...o, rating: h.rating ?? o.rating, delta: h.delta, place: o.place ?? h.place } : o;
+		});
 		for (const h of from) if (!own.some((o) => Math.abs(o.t - h.t) < 120_000)) out.push(h);
 		return out.sort((a, b) => a.t - b.t);
 	};
@@ -602,7 +606,10 @@ async function player(env: Env, name: string, moved = false): Promise<Response> 
 	const ranked = merge(
 		results.filter((r) => r.ranked && r.rating != null).map((r) => ({ id: r.game, t: r.t, rating: r.rating, delta: r.delta, place: r.place })),
 		((home.ranked as Line[]) ?? []).filter((r) => r.rating != null),
-	).map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
+	)
+		// without a change it is the rating from before the game: the leaderboard has the one after
+		.filter((r) => r.delta != null)
+		.map((r) => ({ id: r.id, t: r.t, rating: r.rating, delta: r.delta, place: r.place }));
 	const fromBoard = boardPoints((pointsR.results as { key: string; t: number; prev_t: number | null; rating: number; games: number }[]).filter((r) => r.key === key || r.key === lb), ranked);
 	if (p.show.rating) out.ratings = [...ranked, ...fromBoard].sort((a, b) => a.t - b.t);
 	// last seen: a game here, or the leaderboard showing them play
@@ -711,16 +718,21 @@ async function records(env: Env) {
 	return json(await recordList(env));
 }
 async function recordList(env: Env): Promise<Record<string, unknown>> {
-	const [snapR, hiddenR, botsR, outR, goneR, rankedR, offR] = await env.DB.batch([
+	const [snapR, hiddenR, botsR, outR, goneR, rankedR, offR, renamesR] = await env.DB.batch([
 		env.DB.prepare("SELECT t, data FROM snapshots WHERE kind = 'site' AND key = 'records'"),
 		env.DB.prepare(HIDDEN),
 		env.DB.prepare("SELECT v FROM meta WHERE k = 'bots'"),
-		env.DB.prepare("SELECT name FROM profiles WHERE json_extract(show, '$.records') = 0"),
+		env.DB.prepare("SELECT name FROM profiles WHERE hidden = 1 OR json_extract(show, '$.records') = 0"),
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
 		env.DB.prepare(RANKED),
 		env.DB.prepare("SELECT key FROM lb_names WHERE left_t IS NOT NULL"),
+		env.DB.prepare("SELECT old, key, name, hide FROM renames WHERE taken = 0 AND stale = 0"),
 	]);
+	const renames = renamesR.results as { old: string; key: string; name: string; hide: number }[];
 	const hide = new Set([...hiddenR.results, ...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
+	// left out under an old name, or the one the leaderboard has: also under the name now
+	const left = new Set([...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
+	for (const r of renames) if (left.has(r.old)) hide.add(r.key);
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
 	for (const b of (botsV ? JSON.parse(botsV) : []) as string[]) hide.add(b.toLowerCase());
 	const snap = snapR.results[0] as { t: number; data: string } | undefined;
@@ -732,9 +744,12 @@ async function recordList(env: Env): Promise<Record<string, unknown>> {
 		type P = Ranked["players"][number];
 		// only who is on the leaderboard now, whatever the reason they left it
 		const off = new Set(offR.results.map((r) => (r as { key: string }).key));
-		const from = ranked.players.filter((p) => !p.bot && !off.has(p.name.toLowerCase()));
+		// the leaderboard keeps an account's first name, every other list has the one they go by now
+		const now = new Map(renames.filter((r) => !r.hide).map((r) => [r.old, r.name]));
+		const from = ranked.players.filter((p) => !p.bot && !off.has(p.name.toLowerCase()) && !hide.has((now.get(p.name.toLowerCase()) ?? "").toLowerCase()));
 		const top = (v: (p: P) => number, x: (p: P) => object) =>
-			keep(from.filter((p) => v(p) > 1).sort((a, b) => v(b) - v(a) || a.best_t - b.best_t).map((p) => ({ name: p.name, skin: p.skin, v: v(p), ...x(p) })));
+			keep(from.filter((p) => v(p) > 1).sort((a, b) => v(b) - v(a) || a.best_t - b.best_t).map((p) => ({ name: p.name, skin: p.skin, v: v(p), ...x(p) })))
+				.map((p) => ({ ...p, name: now.get(p.name!.toLowerCase()) ?? p.name }));
 		out.ranked_since = ranked.since;
 		out.ranked_streak = top((p) => p.best, (p) => ({ t: p.best_t, now: p.streak === p.best }));
 		out.ranked_wins = top((p) => p.wins, (p) => ({ wins: p.wins, games: p.games }));
