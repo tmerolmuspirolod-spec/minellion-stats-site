@@ -726,13 +726,19 @@ async function recordList(env: Env): Promise<Record<string, unknown>> {
 		env.DB.prepare("SELECT key AS name FROM lb_names WHERE left_t IS NOT NULL AND rating >= bar"),
 		env.DB.prepare(RANKED),
 		env.DB.prepare("SELECT key FROM lb_names WHERE left_t IS NOT NULL"),
-		env.DB.prepare("SELECT old, key, name, hide FROM renames WHERE taken = 0 AND stale = 0"),
+		// here: on the leaderboard now, under the new name or another old one
+		env.DB.prepare(
+			`SELECT old, key, name, hide, EXISTS (SELECT 1 FROM lb_names n WHERE n.left_t IS NULL AND (n.key = r.key OR n.key IN
+			   (SELECT x.old FROM renames x WHERE x.key = r.key AND x.taken = 0 AND x.stale = 0))) AS here
+			 FROM renames r WHERE taken = 0 AND stale = 0`,
+		),
 	]);
-	const renames = renamesR.results as { old: string; key: string; name: string; hide: number }[];
+	const renames = renamesR.results as { old: string; key: string; name: string; hide: number; here: number }[];
 	const hide = new Set([...hiddenR.results, ...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
-	// left out under an old name, or the one the leaderboard has: also under the name now
-	const left = new Set([...outR.results, ...goneR.results].map((r) => String((r as { name: string }).name).toLowerCase()));
-	for (const r of renames) if (left.has(r.old)) hide.add(r.key);
+	// left out under an old name: also under the name now. Off the leaderboard only when no name of theirs is on it
+	const names = (rows: unknown[]) => new Set(rows.map((r) => String((r as { name: string }).name).toLowerCase()));
+	const [optedOut, wentOff] = [names(outR.results), names(goneR.results)];
+	for (const r of renames) if (optedOut.has(r.old) || (wentOff.has(r.old) && !r.here)) hide.add(r.key);
 	const botsV = (botsR.results[0] as { v: string } | undefined)?.v;
 	for (const b of (botsV ? JSON.parse(botsV) : []) as string[]) hide.add(b.toLowerCase());
 	const snap = snapR.results[0] as { t: number; data: string } | undefined;
